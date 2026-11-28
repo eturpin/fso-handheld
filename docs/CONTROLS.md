@@ -119,6 +119,46 @@ Click the text field first, then press START. While text entry is on, the button
 | START | finish (Enter) |
 | SELECT | leave text entry |
 
+## Changing the controls (for your device or your taste)
+
+There are two ways; the first is per pilot, the second changes the defaults of the port.
+
+**1. In the game, for one pilot.** Options > Controls lists every command with its two slots (usually a key and a gamepad
+button). Select a slot and press the button you want; the screen shows what it detected (for example `Joy-0 Button 9`). When
+you leave the screen after a change, FSO asks for a name for your custom preset (press START to type it). Your pilot then
+uses that preset, so later changes to the port's defaults (below) no longer apply to it until you pick the defaults again
+there.
+
+**2. In the port's files, for everyone (and for new pilots).** Two files in `ports/freespaceopen/` on the SD card:
+
+* `handheld/data/tables/controlconfigdefaults.tbl`: everything the game reads from the gamepad itself (sticks, fire,
+  targeting, ...). Each `$Bind:` names a command and the button or axis for it. Pilots on the default preset pick up a
+  change at the next start.
+* `fso.gptk`: what [gptokeyb2](https://github.com/PortsMaster/gptokeyb2) turns into keyboard and mouse input: the menu
+  cursor, text entry (START) and the L2 layer. Each line is `button = key`; the keys are FSO's keyboard bindings (they are
+  listed in Options > Controls).
+
+The numbers in the `.tbl` are SDL's standard gamepad numbers, the same on every device that SDL recognises as a gamepad:
+
+| Button | Number | | Button | Number |
+|---|---|---|---|---|
+| A | 0 | | L3 / R3 | 7 / 8 |
+| B | 1 | | L1 / R1 | 9 / 10 |
+| X | 2 | | L2 / R2 | 26 / 27 |
+| Y | 3 | | D-pad up / down / left / right | 129 / 128 / 130 / 131 (`$Flags: HAT`) |
+| SELECT / START | 4 / 6 | | sticks | `X_AXIS` / `Y_AXIS` left, `Z_AXIS` / `RX_AXIS` right |
+
+On the RG40XX H these names match the labels printed on the buttons; on another device, if a button does something else than
+expected, its firmware maps the names to the buttons differently.
+
+To check your device: start the game once and look at the newest log in `ports/freespaceopen/logs/`; under "Printing
+joystick info" it should say `Is gamepad: YES`. If it says `NO`, the numbers above do not apply (the buttons then have the
+device's raw numbering); rebind in Options > Controls instead, and please open an issue with the log so the port can
+support the device.
+
+If you change the controls for a device, please share the files (open an issue or a pull request), so others with the same
+handheld can use them.
+
 ## Notes
 
 * "Mouse Input Mode" in the options must stay on **Joy-0** (the launcher sets it on the first run).

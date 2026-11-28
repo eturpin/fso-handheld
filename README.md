@@ -19,8 +19,8 @@ official PortMaster catalogue: you install it by copying files.
    them out of the GOG installer (with innoextract, no Windows needed) or from a Steam or Windows install.
 4. Start "Freespace Open" from the Ports menu.
 
-Controls, settings and performance notes are in [port/README.md](port/README.md); the full control map is in
-[docs/CONTROLS.md](docs/CONTROLS.md).
+Controls, settings and performance notes are in [port/README.md](port/README.md); the full control map, and how to change
+the controls for your handheld, are in [docs/CONTROLS.md](docs/CONTROLS.md).
 
 ## Devices
 

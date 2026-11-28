@@ -90,7 +90,9 @@ L2 + R2, "Alt-J" = L2 + R1, "C" = L2 + A).
 **Typing** (pilot names): click the text field and press START. Then D-pad up / down cycles through the characters, right
 or A adds the one shown, left or B deletes one, Y switches between capitals and lower case, START finishes and SELECT leaves.
 
-All flight bindings can be changed in the game's Options > Controls screen. Keep "Mouse Input Mode" on Joy-0.
+All flight bindings can be changed in the game's Options > Controls screen (per pilot), or for everyone in
+`freespaceopen/handheld/data/tables/controlconfigdefaults.tbl` and `freespaceopen/fso.gptk`; `docs/CONTROLS.md` of
+https://github.com/eturpin/fso-handheld explains both, with the button numbers. Keep "Mouse Input Mode" on Joy-0.
 
 ## Performance
 
