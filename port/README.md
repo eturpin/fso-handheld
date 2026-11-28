@@ -12,7 +12,9 @@ sticks and an OpenGL ES 3.2 driver. Other Mali handhelds that use the same `libm
 ## Installing the game data
 
 The port needs the data files of a retail copy of Freespace 2: 9 `.vp` files (about 1.2 GB) and, optionally, the 10
-`.mve` cutscenes (about 0.7 GB). They are the same whichever way you get them.
+`.mve` cutscenes (about 0.7 GB). They must be the patched version 1.2 files; the GOG installer has those. The
+FreeSpace Wiki page [Installing FreeSpace 2](https://wiki.hard-light.net/index.php/Installing_FreeSpace_2) has more
+background.
 
 ### 1. Get the files
 
@@ -33,6 +35,11 @@ above.
 
 **Steam.** In Steam, right-click Freespace 2 > Manage > Browse local files to open the game folder; the `.vp` files are
 there. (Not tested with a Steam copy.)
+
+**CDs.** Install from the CDs on Windows (or Wine) and apply the
+[1.2 patch](https://wiki.hard-light.net/index.php/Installing_FreeSpace_2) if your copy is older; on Linux/macOS,
+[Unshield](https://github.com/twogood/unshield) can extract the files from the CD's `.cab` files instead. The cutscenes
+are not installed: copy the `.mve` files from the CDs.
 
 **Knossos.NET.** If you already use [Knossos.NET](https://knossoslauncher.com/) on a PC, it can install the retail game
 from the GOG installer; the files above are then in its Freespace 2 folder.
