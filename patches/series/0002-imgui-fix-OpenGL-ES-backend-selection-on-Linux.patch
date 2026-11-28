@@ -1,0 +1,39 @@
+From cbd561e5b189f9a44a9be1663137482f293e4b47 Mon Sep 17 00:00:00 2001
+From: eturpin <1150573+eturpin@users.noreply.github.com>
+Date: Sat, 21 Nov 2026 10:29:53 -0600
+Subject: [PATCH] imgui: fix OpenGL ES backend selection on Linux
+
+lib/imgui/CMakeLists.txt tests `MAKE_SYSTEM_NAME` (missing leading "C"), which
+is never defined, so on Linux the OpenGL ES branch is skipped even when
+FSO_BUILD_WITH_OPENGL_ES is ON. Dear ImGui is then built with its desktop
+loader, which tries to dlopen libGL at runtime; on a system with only
+OpenGL ES, ImGui_ImplOpenGL3_InitLoader() fails ("Failed to initialize OpenGL
+loader!") and FSO segfaults on the first ImGui use.
+
+Fix the variable name. Also let find_library() fall back to libGLESv2, since
+Mesa and the vendor drivers export the ES 3 entry points from libGLESv2 and
+there is no libGLESv3 on typical Linux systems.
+---
+ lib/imgui/CMakeLists.txt | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/lib/imgui/CMakeLists.txt b/lib/imgui/CMakeLists.txt
+index 0207695..ffbbad3 100644
+--- a/lib/imgui/CMakeLists.txt
++++ b/lib/imgui/CMakeLists.txt
+@@ -41,9 +41,10 @@ target_link_libraries(imgui PUBLIC compiler)
+ if(FSO_BUILD_WITH_OPENGL_ES)
+     # IMGUI needs to link against OpenGL ES 3, the NDK already has it
+     # For Linux this adds a dependency: libgles2-mesa-dev
+-    if(ANDROID OR MAKE_SYSTEM_NAME MATCHES "Linux")
++    if(ANDROID OR CMAKE_SYSTEM_NAME MATCHES "Linux")
+     	add_definitions(-DIMGUI_IMPL_OPENGL_ES3)
+-    	find_library(GLESv3_LIB GLESv3)
++    	# Mesa and most vendor drivers export the OpenGL ES 3 entry points from libGLESv2 and ship no libGLESv3
++    	find_library(GLESv3_LIB NAMES GLESv3 GLESv2)
+     	target_link_libraries(imgui PRIVATE ${GLESv3_LIB})
+ 	elseif(WIN32)
+ 		# Windows, optional Angle, without Angle it will compile and run, but it will crash if you use imgui
+-- 
+2.47.3
+

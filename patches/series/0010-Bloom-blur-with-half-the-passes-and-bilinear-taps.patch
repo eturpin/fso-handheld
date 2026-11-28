@@ -1,0 +1,139 @@
+From 6a520cd238ffc8dde5b06724f706e2edb6749d72 Mon Sep 17 00:00:00 2001
+From: eturpin <1150573+eturpin@users.noreply.github.com>
+Date: Sat, 21 Nov 2026 20:12:09 -0600
+Subject: [PATCH] Bloom: blur with half the passes and bilinear taps
+
+The bloom blurred every mip level with an 11-tap Gaussian, vertical then horizontal, and
+did that twice. Two changes make it much cheaper without changing the result:
+
+* Applying the kernel twice along one axis is the same as applying its convolution with
+  itself once (separable filters along one axis commute, convolution is associative):
+  a 21-tap kernel. One vertical and one horizontal pass replace the four passes. This also
+  halves the number of render target switches, which are not free on tile based GPUs.
+
+* With bilinear filtering, one fetch placed between two texels returns their weighted
+  sum, so pairs of neighboring taps can share a fetch at the weighted offset. The 21 taps
+  become 11 fetches per pass (down from 22 for the two 11-tap passes).
+
+The weights still sum to 1. Differences to the old result are float rounding and the few
+pixels at the very edge of the image where the clamping now happens once. The Vulkan
+backend runs the same shader, so its blur loop changes the same way.
+---
+ code/def_files/data/effects/blur-f.sdr        | 55 ++++++++++++-------
+ .../opengl/gropenglpostprocessing.cpp         |  5 +-
+ .../vulkan/VulkanPostProcessingBloom.cpp      |  5 +-
+ 3 files changed, 43 insertions(+), 22 deletions(-)
+
+diff --git a/code/def_files/data/effects/blur-f.sdr b/code/def_files/data/effects/blur-f.sdr
+index 47bcf42..e7733df 100644
+--- a/code/def_files/data/effects/blur-f.sdr
++++ b/code/def_files/data/effects/blur-f.sdr
+@@ -28,30 +28,47 @@ uniform genericData {
+ const float TapSize = 1.0;
+ 
+ // Gaussian Blur
+-// 2 passes required
++// 2 passes required (vertical, horizontal)
++//
++// The blur is the 11-tap Gaussian (weights 0.0402 0.0623 0.0877 0.1120 0.1297 0.1362 0.1297 0.1120 0.0877 0.0623
++// 0.0402) applied twice. Separable filters along one axis commute and convolution is associative, so applying the
++// 11-tap kernel twice is the same as applying its convolution with itself once: a 21-tap kernel with weights
++// c[n] = sum_k g[k] * g[n - k]. That halves the number of passes.
++//
++// The texture is sampled with bilinear filtering, so one fetch placed between two texels returns their weighted sum:
++// a fetch at offset (a*wa + b*wb) / (wa + wb) texels, scaled by (wa + wb), equals wa * T[a] + wb * T[b]. Pairing the
++// taps (1,2) (3,4) (5,6) (7,8) (9,10) turns the 21 taps into 11 fetches (center + 5 per side).
++const float W0 = 0.10365986;
++const float W1 = 0.19105077;
++const float O1 = 1.47676620;
++const float W2 = 0.14079948;
++const float O2 = 3.44525576;
++const float W3 = 0.07883027;
++const float O3 = 5.40687886;
++const float W4 = 0.03086459;
++const float O4 = 7.35420428;
++const float W5 = 0.00662496;
++const float O5 = 9.24393204;
++
+ void main()
+ {
+-	// Echelon9 - Due to Apple not implementing array constructors in OS X's
+-	// GLSL implementation we need to setup the arrays this way as a workaround
+-	float BlurWeights[6];
+-	BlurWeights[5] = 0.0402;
+-	BlurWeights[4] = 0.0623;
+-	BlurWeights[3] = 0.0877;
+-	BlurWeights[2] = 0.1120;
+-	BlurWeights[1] = 0.1297;
+-	BlurWeights[0] = 0.1362;
+-	vec4 sum = textureLod(tex, fragTexCoord.xy, float(level)) * BlurWeights[0];
++	vec2 uv = fragTexCoord.xy;
+ #ifdef PASS_0
+-	for (int i = 1; i < 6; i++) {
+-		sum += textureLod(tex, vec2(clamp(fragTexCoord.x - float(i) * (texSize) * TapSize, 0.0, 1.0), fragTexCoord.y), float(level)) * BlurWeights[i];
+-		sum += textureLod(tex, vec2(clamp(fragTexCoord.x + float(i) * (texSize) * TapSize, 0.0, 1.0), fragTexCoord.y), float(level)) * BlurWeights[i];
+-	}
++	vec2 step = vec2(texSize * TapSize, 0.0);
+ #endif
+ #ifdef PASS_1
+-	for (int i = 1; i < 6; i++) {
+-		sum += textureLod(tex, vec2(fragTexCoord.x, clamp(fragTexCoord.y - float(i) * (texSize) * TapSize, 0.0, 1.0)), float(level)) * BlurWeights[i];
+-		sum += textureLod(tex, vec2(fragTexCoord.x, clamp(fragTexCoord.y + float(i) * (texSize) * TapSize, 0.0, 1.0)), float(level)) * BlurWeights[i];
+-	}
++	vec2 step = vec2(0.0, texSize * TapSize);
+ #endif
++	vec4 sum = textureLod(tex, uv, float(level)) * W0;
++	sum += textureLod(tex, clamp(uv - O1 * step, 0.0, 1.0), float(level)) * W1;
++	sum += textureLod(tex, clamp(uv + O1 * step, 0.0, 1.0), float(level)) * W1;
++	sum += textureLod(tex, clamp(uv - O2 * step, 0.0, 1.0), float(level)) * W2;
++	sum += textureLod(tex, clamp(uv + O2 * step, 0.0, 1.0), float(level)) * W2;
++	sum += textureLod(tex, clamp(uv - O3 * step, 0.0, 1.0), float(level)) * W3;
++	sum += textureLod(tex, clamp(uv + O3 * step, 0.0, 1.0), float(level)) * W3;
++	sum += textureLod(tex, clamp(uv - O4 * step, 0.0, 1.0), float(level)) * W4;
++	sum += textureLod(tex, clamp(uv + O4 * step, 0.0, 1.0), float(level)) * W4;
++	sum += textureLod(tex, clamp(uv - O5 * step, 0.0, 1.0), float(level)) * W5;
++	sum += textureLod(tex, clamp(uv + O5 * step, 0.0, 1.0), float(level)) * W5;
+ 	fragOut0 = sum;
+ }
+diff --git a/code/graphics/opengl/gropenglpostprocessing.cpp b/code/graphics/opengl/gropenglpostprocessing.cpp
+index a779456..4bee4d5 100644
+--- a/code/graphics/opengl/gropenglpostprocessing.cpp
++++ b/code/graphics/opengl/gropenglpostprocessing.cpp
+@@ -36,6 +36,7 @@ bool fxaa_unavailable = false;
+ bool zbuffer_saved    = false;
+ 
+ const int MAX_MIP_BLUR_LEVELS = 4;
++const int BLOOM_BLUR_ITERATIONS = 1;
+ 
+ static int Post_initialized = 0;
+ 
+@@ -153,7 +154,9 @@ void opengl_post_pass_bloom()
+ 
+ 	glGenerateMipmap(GL_TEXTURE_2D);
+ 
+-	for ( int iteration = 0; iteration < 2; iteration++) {
++	// blur-f.sdr applies the Gaussian twice per pass (as a single, wider kernel), so one vertical and one horizontal
++	// pass already give the blur of the original two iterations.
++	for (int iteration = 0; iteration < BLOOM_BLUR_ITERATIONS; iteration++) {
+ 		for (int pass = 0; pass < 2; pass++) {
+ 			GR_DEBUG_SCOPE("Bloom iteration step");
+ 			TRACE_SCOPE(tracing::BloomIterationStep);
+diff --git a/code/graphics/vulkan/VulkanPostProcessingBloom.cpp b/code/graphics/vulkan/VulkanPostProcessingBloom.cpp
+index e451604..9177021 100644
+--- a/code/graphics/vulkan/VulkanPostProcessingBloom.cpp
++++ b/code/graphics/vulkan/VulkanPostProcessingBloom.cpp
+@@ -352,8 +352,9 @@ void VulkanBloom::execute(vk::CommandBuffer cmd)
+ 	// 2. Generate mipmaps for bloom_tex[0] (fill mips 1-3 from mip 0)
+ 	PostProcessContext::generateMipmaps(cmd, m_tex[0].image, m_width, m_height, MAX_MIP_BLUR_LEVELS);
+ 
+-	// 3. Blur iterations (2 iterations of vertical + horizontal ping-pong)
+-	for (int iteration = 0; iteration < 2; iteration++) {
++	// 3. Blur (one vertical + horizontal ping-pong; blur-f.sdr applies the Gaussian twice per pass as a single wider
++	// kernel, which is the same blur as the two iterations this used to run)
++	for (int iteration = 0; iteration < 1; iteration++) {
+ 		for (int pass = 0; pass < 2; pass++) {
+ 			// pass 0 = vertical (tex[0] → tex[1]), pass 1 = horizontal (tex[1] → tex[0])
+ 			GR_DEBUG_SCOPE("Bloom iteration step");
+-- 
+2.47.3
+

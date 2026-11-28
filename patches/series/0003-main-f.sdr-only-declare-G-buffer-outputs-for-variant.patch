@@ -1,0 +1,67 @@
+From 3c0478e547129738d91abcce5b01db8029e68232 Mon Sep 17 00:00:00 2001
+From: eturpin <1150573+eturpin@users.noreply.github.com>
+Date: Sat, 21 Nov 2026 10:29:53 -0600
+Subject: [PATCH] main-f.sdr: only declare G-buffer outputs for variants that
+ write them
+
+main-f.sdr declares fragOut0..fragOut4 unconditionally. Only deferred variants
+write fragOut1..4; non-deferred variants only wrote zeros to them, and only
+because Vulkan needs defined values for unwritten outputs.
+
+For OpenGL this is harmless on desktop, but a GPU whose GL_MAX_DRAW_BUFFERS is
+smaller than 5 (e.g. OpenGL ES 3.x on a Mali-G31: 4) rejects output locations
+beyond its limit, so *every* non-deferred model shader fails to compile
+("Invalid layout qualifier ('location = 4', maximum allowed value is 3)"),
+and FSO aborts as soon as a model is rendered.
+
+Declare fragOut1..4 (and zero-initialise them) only when building for Vulkan,
+for the "large" runtime-flag shader, or for a deferred variant. Resulting
+output set per configuration (checked by running the shader preprocessor and
+the C preprocessor over the file):
+
+  GL, non-deferred        : fragOut0                      (was 0..4)
+  GL, deferred            : fragOut0..4                   (unchanged)
+  "large" shader          : fragOut0..4 + zero-init       (unchanged)
+  Vulkan                  : fragOut0..4,6 + zero-init     (unchanged)
+---
+ code/def_files/data/effects/main-f.sdr | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/code/def_files/data/effects/main-f.sdr b/code/def_files/data/effects/main-f.sdr
+index 9b557f0..45e5a96 100644
+--- a/code/def_files/data/effects/main-f.sdr
++++ b/code/def_files/data/effects/main-f.sdr
+@@ -116,10 +116,17 @@ uniform modelData {
+ 
+ 
+ layout(location = 0) out vec4 fragOut0;
++
++// The G-buffer outputs are only needed by deferred variants. Vulkan and the "large" (runtime flags) shader always
++// declare them. Non-deferred OpenGL variants must not: they never write them, and a GPU with few draw buffers
++// (e.g. OpenGL ES with GL_MAX_DRAW_BUFFERS == 4) rejects output locations beyond its limit.
++#if defined(VULKAN) || defined(MODEL_SDR_FLAG_MODE_GLSL) || defined(MODEL_SDR_FLAG_DEFERRED)
++#define MODEL_SDR_HAS_GBUFFER_OUTPUTS
+ layout(location = 1) out vec4 fragOut1;
+ layout(location = 2) out vec4 fragOut2;
+ layout(location = 3) out vec4 fragOut3;
+ layout(location = 4) out vec4 fragOut4;
++#endif
+ 
+ #ifdef VULKAN
+ layout(set = 1, binding = 1) uniform sampler2DArray materialTextures[16];
+@@ -557,10 +564,12 @@ void main()
+ 		fragOut3 = vec4(specColor.rgb, fresnelFactor);
+ 		fragOut4 = emissiveColor;
+ 	#prereplace ELSE_FLAG //MODEL_SDR_FLAG_DEFERRED
++#ifdef MODEL_SDR_HAS_GBUFFER_OUTPUTS
+ 		// Vulkan has undefined values for unwritten outputs; zero-init G-buffer outputs
+     	fragOut1 = vec4(0.0);
+     	fragOut2 = vec4(0.0);
+     	fragOut3 = vec4(0.0);
+     	fragOut4 = vec4(0.0);
++#endif
+     #prereplace ENDIF_FLAG //MODEL_SDR_FLAG_DEFERRED
+ }
+-- 
+2.47.3
+

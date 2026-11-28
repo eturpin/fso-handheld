@@ -1,0 +1,57 @@
+From 105e2357e4b605e7fa0cd2e3aa6478fa5ba4f90c Mon Sep 17 00:00:00 2001
+From: eturpin <1150573+eturpin@users.noreply.github.com>
+Date: Sat, 21 Nov 2026 10:29:53 -0600
+Subject: [PATCH] Don't compile G-buffer shaders on renderers without a
+ G-buffer
+
+The deferred lighting, deferred clear and decal shaders write multiple G-buffer
+outputs. They were compiled unconditionally at startup, so on a GPU that cannot
+bind the G-buffer (see CAPABILITY_GBUFFER) the compile fails and FSO aborts with
+"A shader failed to compile" even though deferred lighting can never be used.
+
+Create them only when CAPABILITY_GBUFFER is available.
+---
+ code/graphics/decal_draw_list.cpp       | 7 +++++--
+ code/graphics/opengl/gropenglshader.cpp | 8 +++++---
+ 2 files changed, 10 insertions(+), 5 deletions(-)
+
+diff --git a/code/graphics/decal_draw_list.cpp b/code/graphics/decal_draw_list.cpp
+index b0f8184..5837025 100644
+--- a/code/graphics/decal_draw_list.cpp
++++ b/code/graphics/decal_draw_list.cpp
+@@ -57,8 +57,11 @@ namespace graphics {
+ void decal_draw_list::globalInit() {
+ 	init_buffers();
+ 
+-	gr_maybe_create_shader(SDR_TYPE_DECAL, 0);
+-	gr_maybe_create_shader(SDR_TYPE_DECAL, SDR_FLAG_DECAL_USE_NORMAL_MAP);
++	// Decals render into the G-buffer
++	if (gr_is_capable(gr_capability::CAPABILITY_GBUFFER)) {
++		gr_maybe_create_shader(SDR_TYPE_DECAL, 0);
++		gr_maybe_create_shader(SDR_TYPE_DECAL, SDR_FLAG_DECAL_USE_NORMAL_MAP);
++	}
+ }
+ void decal_draw_list::globalShutdown() {
+ 	gr_delete_buffer(box_vertex_buffer);
+diff --git a/code/graphics/opengl/gropenglshader.cpp b/code/graphics/opengl/gropenglshader.cpp
+index 8dcb917..c9dc6f3 100644
+--- a/code/graphics/opengl/gropenglshader.cpp
++++ b/code/graphics/opengl/gropenglshader.cpp
+@@ -704,9 +704,11 @@ void opengl_shader_init()
+ 
+ 	gr_opengl_maybe_create_shader(SDR_TYPE_SHIELD_DECAL, 0);
+ 
+-	// compile deferred lighting shaders
+-	gr_opengl_maybe_create_shader(SDR_TYPE_DEFERRED_LIGHTING, 0);
+-	gr_opengl_maybe_create_shader(SDR_TYPE_DEFERRED_CLEAR, 0);
++	// compile deferred lighting shaders (they write the G-buffer, which not every GPU can bind)
++	if (gr_opengl_is_capable(gr_capability::CAPABILITY_GBUFFER)) {
++		gr_opengl_maybe_create_shader(SDR_TYPE_DEFERRED_LIGHTING, 0);
++		gr_opengl_maybe_create_shader(SDR_TYPE_DEFERRED_CLEAR, 0);
++	}
+ 
+ 	// compile passthrough shader
+ 	nprintf(("shaders","Compiling passthrough shader...\n"));
+-- 
+2.47.3
+

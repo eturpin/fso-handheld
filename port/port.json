@@ -1,0 +1,37 @@
+{
+    "version": 4,
+    "name": "freespaceopen.zip",
+    "items": [
+        "Freespace Open.sh",
+        "freespaceopen/"
+    ],
+    "items_opt": null,
+    "attr": {
+        "title": "Freespace Open",
+        "porter": [],
+        "desc": "Freespace Open (FSO) is the community-maintained engine for Volition's classic space combat game Freespace 2. This port runs the current engine on handhelds with an ARM Mali GPU: OpenGL ES, gamepad flying with drone-style sticks and on-screen text entry.",
+        "inst": "Requires your own copy of Freespace 2 (for example from GOG). Copy its .vp files into ports/freespaceopen/ and the .mve cutscenes into ports/freespaceopen/data/movies/. See the README for the exact files.",
+        "genres": [
+            "simulation",
+            "action"
+        ],
+        "image": {
+            "screenshot": "screenshot.jpg",
+            "covers": [],
+            "thumbnail": null,
+            "video": null
+        },
+        "rtr": false,
+        "exp": false,
+        "runtime": [],
+        "reqs": [
+            "640x480",
+            "2 analog sticks",
+            "OpenGL ES 3.2"
+        ],
+        "arch": [
+            "aarch64"
+        ],
+        "min_glibc": "2.35"
+    }
+}

@@ -1,0 +1,39 @@
+From 8ddedb65d5ef0d9a28a28d9befc3c5544c9d0675 Mon Sep 17 00:00:00 2001
+From: eturpin <1150573+eturpin@users.noreply.github.com>
+Date: Sat, 21 Nov 2026 20:12:09 -0600
+Subject: [PATCH] OpenGL: skip the bloom passes when the bloom intensity is 0
+
+The bright pass, the blur and the composite only matter for the glow that the composite
+adds at bloom_intensity; with an intensity of 0 that is nothing, but the passes still ran
+(the Vulkan backend already returns early). Return before doing any of it.
+
+The tone mapping pass that follows draws through the post-processing framebuffer, which
+the bloom passes happen to bind and leave with a full-size viewport. Keep that contract
+when they are skipped, otherwise the scene is tone mapped into a corner of the frame.
+---
+ code/graphics/opengl/gropenglpostprocessing.cpp | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/code/graphics/opengl/gropenglpostprocessing.cpp b/code/graphics/opengl/gropenglpostprocessing.cpp
+index ae9893e..a779456 100644
+--- a/code/graphics/opengl/gropenglpostprocessing.cpp
++++ b/code/graphics/opengl/gropenglpostprocessing.cpp
+@@ -104,6 +104,15 @@ void opengl_post_pass_tonemap()
+ 
+ void opengl_post_pass_bloom()
+ {
++	// The bright pass and blur only feed the composite step, which adds bloom_intensity times their result.
++	if (gr_bloom_intensity() <= 0) {
++		// The tone mapping pass that follows renders through the post-processing framebuffer, which the bloom passes
++		// bind (and leave with a full-size viewport). Keep that contract when they are skipped.
++		GL_state.BindFrameBuffer(Bloom_framebuffer);
++		glViewport(0, 0, gr_screen.max_w, gr_screen.max_h);
++		return;
++	}
++
+ 	GR_DEBUG_SCOPE("Bloom");
+ 	TRACE_SCOPE(tracing::Bloom);
+ 
+-- 
+2.47.3
+

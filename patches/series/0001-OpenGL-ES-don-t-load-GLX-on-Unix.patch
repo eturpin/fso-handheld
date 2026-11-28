@@ -1,0 +1,44 @@
+From 1d888ea97bf1f257c710f4292a2f0d90409e4cd0 Mon Sep 17 00:00:00 2001
+From: eturpin <1150573+eturpin@users.noreply.github.com>
+Date: Sat, 21 Nov 2026 10:29:53 -0600
+Subject: [PATCH] OpenGL ES: don't load GLX on Unix
+
+On Linux, gr_opengl_init() unconditionally calls gladLoadGLXLoader() and
+fails with a fatal "Failed to load GLX!" error. GLX is only used by the
+OpenXR integration (gropenglopenxr.cpp), and OpenXR is already forced off for
+OpenGL ES builds (see CMakeLists.txt). With OpenGL ES the context is created
+through EGL, so on systems without X11/GLX (e.g. SDL's KMSDRM or fbdev video
+drivers on handheld Linux devices) FSO aborts at startup.
+
+Apply the same exclusion that already exists for Android/Apple to
+USE_OPENGL_ES builds. Desktop OpenGL behaviour is unchanged.
+---
+ code/graphics/opengl/gropengl.cpp | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/code/graphics/opengl/gropengl.cpp b/code/graphics/opengl/gropengl.cpp
+index 8582c98..1c0f5cf 100644
+--- a/code/graphics/opengl/gropengl.cpp
++++ b/code/graphics/opengl/gropengl.cpp
+@@ -6,7 +6,8 @@
+ #include <direct.h>
+ #endif
+ 
+-#if !defined __APPLE_CC__ && !defined __ANDROID__ && defined SCP_UNIX
++// GLX is only needed by the OpenXR integration, which is not supported (and not built) with OpenGL ES.
++#if !defined __APPLE_CC__ && !defined __ANDROID__ && !defined USE_OPENGL_ES && defined SCP_UNIX
+ #include<glad/glad_glx.h>
+ //Required because X defines none and always, which is used later
+ #undef None
+@@ -1406,7 +1407,7 @@ bool gr_opengl_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps)
+ 		Error(LOCATION, "Failed to load OpenGL!");
+ 	}
+ 
+-#if !defined __APPLE_CC__ && !defined __ANDROID__ && defined SCP_UNIX
++#if !defined __APPLE_CC__ && !defined __ANDROID__ && !defined USE_OPENGL_ES && defined SCP_UNIX
+ 	if (!gladLoadGLXLoader(GL_context->getLoaderFunction(), nullptr, 0)) {
+ 		Error(LOCATION, "Failed to load GLX!");
+ 	}
+-- 
+2.47.3
+

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<gameList>
+	<game>
+		<path>./Freespace Open.sh</path>
+		<name>Freespace Open</name>
+		<desc>Freespace Open is the community-maintained engine for Volition's classic space combat game Freespace 2. Fly a fighter in the Great War between the GTVA and the Shivans, with drone-style analog flight controls. Requires the data files of your own copy of Freespace 2.</desc>
+		<image>./freespaceopen/screenshot.jpg</image>
+		<developer>Volition / FreeSpace Source Code Project</developer>
+		<releasedate>19990915</releasedate>
+		<genre>Simulation</genre>
+	</game>
+</gameList>

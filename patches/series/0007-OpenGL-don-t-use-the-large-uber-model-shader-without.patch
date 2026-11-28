@@ -1,0 +1,34 @@
+From df55b456ec6e457aab3c7c23942031fd7a5165b6 Mon Sep 17 00:00:00 2001
+From: eturpin <1150573+eturpin@users.noreply.github.com>
+Date: Sat, 21 Nov 2026 13:36:24 -0600
+Subject: [PATCH] OpenGL: don't use the large (uber) model shader without a
+ G-buffer
+
+The large model shader writes all G-buffer outputs (fragOut1..4) at runtime
+regardless of which features a draw uses, so it cannot compile on GPUs that
+cannot bind a G-buffer. Make CAPABILITY_LARGE_SHADER require it; those GPUs
+fall back to the per-variant shaders, which only declare the outputs they use.
+
+Found on a Mali-G31 (4 draw buffers): the first model drawn in the briefing
+failed to compile "Model Rendering".
+---
+ code/graphics/opengl/gropengl.cpp | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/code/graphics/opengl/gropengl.cpp b/code/graphics/opengl/gropengl.cpp
+index 14ca72f..ac67348 100644
+--- a/code/graphics/opengl/gropengl.cpp
++++ b/code/graphics/opengl/gropengl.cpp
+@@ -1640,7 +1640,8 @@ bool gr_opengl_is_capable(gr_capability capability)
+ 	case gr_capability::CAPABILITY_S3TC:
+ 		return GLAD_GL_EXT_texture_compression_s3tc != 0;
+ 	case gr_capability::CAPABILITY_LARGE_SHADER:
+-		return !Cmdline_no_large_shaders;
++		// The uber-shader writes every G-buffer output at runtime, so it can't be used without a G-buffer
++		return !Cmdline_no_large_shaders && GL_gbuffer_supported;
+ 	case gr_capability::CAPABILITY_INSTANCED_RENDERING:
+ 		return GLAD_GL_ARB_vertex_attrib_binding;
+ 	case gr_capability::CAPABILITY_FAST_SHADOWS:
+-- 
+2.47.3
+

@@ -1,0 +1,879 @@
+From f9186caa9faf201895b0816a216ba328dec3b5a4 Mon Sep 17 00:00:00 2001
+From: eturpin <1150573+eturpin@users.noreply.github.com>
+Date: Sat, 21 Nov 2026 20:13:51 -0600
+Subject: [PATCH] video: add a Mali fbdev EGL video driver (SDL_MALIFBDEV)
+
+ARM's libmali "fbdev" userspace driver, as shipped on many Allwinner and Rockchip
+handhelds, has no DRM/KMS and no Wayland/X11 side: it exposes a plain /dev/fb0 and creates
+EGL window surfaces from a tiny struct fbdev_window {width, height}. SDL has no driver
+for that combination, so applications that need EGL/GLES there are limited to old SDL 2
+builds with vendor patches.
+
+The driver is modelled on the Vivante one:
+
+* the display is /dev/fb0 (FBIOGET_VSCREENINFO), or SDL_MALIFBDEV_FB / _WIDTH / _HEIGHT
+* windows are always panel sized; the EGL surface is created from an fbdev_window
+* keyboard, mouse and gamepads come from evdev
+* there is no hardware cursor plane, so the mouse cursor is drawn by the driver: the
+  application's own cursor image (SDL_CreateCursor and friends) is composited onto the
+  frame right before it is presented, with every piece of GL state it touches saved and
+  restored
+
+Off by default (SDL_MALIFBDEV=ON), it needs EGL and linux/fb.h.
+---
+ CMakeLists.txt                                |   2 +
+ cmake/sdlchecks.cmake                         |  23 +
+ include/build_config/SDL_build_config.h.cmake |   1 +
+ src/video/SDL_sysvideo.h                      |   1 +
+ src/video/SDL_video.c                         |   3 +
+ src/video/malifbdev/SDL_malifbdev.c           | 257 ++++++++++
+ src/video/malifbdev/SDL_malifbdevcursor.c     | 440 ++++++++++++++++++
+ src/video/malifbdev/SDL_malifbdevcursor.h     |  33 ++
+ 8 files changed, 760 insertions(+)
+ create mode 100644 src/video/malifbdev/SDL_malifbdev.c
+ create mode 100644 src/video/malifbdev/SDL_malifbdevcursor.c
+ create mode 100644 src/video/malifbdev/SDL_malifbdevcursor.h
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 90b368d..3f3f6f7 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -367,6 +367,7 @@ dep_option(SDL_RENDER_D3D11        "Enable the Direct3D 11 render driver" ON "SD
+ dep_option(SDL_RENDER_D3D12        "Enable the Direct3D 12 render driver" ON "SDL_RENDER;SDL_DIRECTX" OFF)
+ dep_option(SDL_RENDER_METAL        "Enable the Metal render driver" ON "SDL_RENDER;APPLE" OFF)
+ dep_option(SDL_RENDER_GPU          "Enable the SDL_GPU render driver" ON "SDL_RENDER;SDL_GPU" OFF)
++dep_option(SDL_MALIFBDEV           "Use ARM Mali fbdev EGL video driver" OFF "${UNIX_SYS}" OFF)
+ dep_option(SDL_VIVANTE             "Use Vivante EGL video driver" ON "${UNIX_SYS};SDL_CPU_ARM32" OFF)
+ dep_option(SDL_VULKAN              "Enable Vulkan support" ON "SDL_VIDEO;ANDROID OR APPLE OR LINUX OR FREEBSD OR OPENBSD OR WINDOWS" OFF)
+ dep_option(SDL_RENDER_VULKAN       "Enable the Vulkan render driver" ON "SDL_RENDER;SDL_VULKAN" OFF)
+@@ -1850,6 +1851,7 @@ elseif(UNIX AND NOT APPLE AND NOT RISCOS AND NOT HAIKU)
+     CheckWayland()
+     CheckOpenVR()
+     CheckVivante()
++    CheckMaliFbdev()
+     CheckVulkan()
+     CheckQNXScreen()
+   endif()
+diff --git a/cmake/sdlchecks.cmake b/cmake/sdlchecks.cmake
+index 8c837c4..9ff0e11 100644
+--- a/cmake/sdlchecks.cmake
++++ b/cmake/sdlchecks.cmake
+@@ -779,6 +779,29 @@ macro(CheckCOCOA)
+   endif()
+ endmacro()
+ 
++# Requires:
++# - EGL and an ARM Mali libmali "fbdev" userspace driver at runtime
++macro(CheckMaliFbdev)
++  if(SDL_MALIFBDEV AND SDL_VIDEO AND SDL_OPENGLES)
++    check_c_source_compiles("
++        #include <EGL/egl.h>
++        #include <linux/fb.h>
++        int main(int argc, char** argv) { return 0; }" HAVE_MALIFBDEV_HEADERS)
++    if(HAVE_MALIFBDEV_HEADERS)
++      set(HAVE_MALIFBDEV TRUE)
++      set(HAVE_SDL_VIDEO TRUE)
++      sdl_glob_sources("${SDL3_SOURCE_DIR}/src/video/malifbdev/*.c")
++      set(SDL_VIDEO_DRIVER_MALIFBDEV 1)
++      set(HAVE_OPENGLES_EGL TRUE)
++      set(SDL_VIDEO_OPENGL_EGL 1)
++      set(HAVE_OPENGLES TRUE)
++      set(SDL_VIDEO_OPENGL_ES2 1)
++      set(SDL_VIDEO_RENDER_OGL_ES2 1)
++      sdl_link_dependency(malifbdev LIBS EGL)
++    endif()
++  endif()
++endmacro()
++
+ # Requires:
+ # - n/a
+ macro(CheckVivante)
+diff --git a/include/build_config/SDL_build_config.h.cmake b/include/build_config/SDL_build_config.h.cmake
+index 17cb8f2..c0d6597 100644
+--- a/include/build_config/SDL_build_config.h.cmake
++++ b/include/build_config/SDL_build_config.h.cmake
+@@ -413,6 +413,7 @@
+ #cmakedefine SDL_VIDEO_DRIVER_RPI 1
+ #cmakedefine SDL_VIDEO_DRIVER_UIKIT 1
+ #cmakedefine SDL_VIDEO_DRIVER_VITA 1
++#cmakedefine SDL_VIDEO_DRIVER_MALIFBDEV 1
+ #cmakedefine SDL_VIDEO_DRIVER_VIVANTE 1
+ #cmakedefine SDL_VIDEO_DRIVER_VIVANTE_VDK 1
+ #cmakedefine SDL_VIDEO_DRIVER_OPENVR 1
+diff --git a/src/video/SDL_sysvideo.h b/src/video/SDL_sysvideo.h
+index 1fdc5bf..bdd5a89 100644
+--- a/src/video/SDL_sysvideo.h
++++ b/src/video/SDL_sysvideo.h
+@@ -542,6 +542,7 @@ extern VideoBootStrap DUMMY_evdev_bootstrap;
+ extern VideoBootStrap Wayland_preferred_bootstrap;
+ extern VideoBootStrap Wayland_bootstrap;
+ extern VideoBootStrap VIVANTE_bootstrap;
++extern VideoBootStrap MALIFBDEV_bootstrap;
+ extern VideoBootStrap Emscripten_bootstrap;
+ extern VideoBootStrap OFFSCREEN_bootstrap;
+ extern VideoBootStrap QNX_bootstrap;
+diff --git a/src/video/SDL_video.c b/src/video/SDL_video.c
+index 88f833e..319212b 100644
+--- a/src/video/SDL_video.c
++++ b/src/video/SDL_video.c
+@@ -101,6 +101,9 @@ static VideoBootStrap *bootstrap[] = {
+ #ifdef SDL_VIDEO_DRIVER_WAYLAND
+     &Wayland_bootstrap,
+ #endif
++#ifdef SDL_VIDEO_DRIVER_MALIFBDEV
++    &MALIFBDEV_bootstrap,
++#endif
+ #ifdef SDL_VIDEO_DRIVER_VIVANTE
+     &VIVANTE_bootstrap,
+ #endif
+diff --git a/src/video/malifbdev/SDL_malifbdev.c b/src/video/malifbdev/SDL_malifbdev.c
+new file mode 100644
+index 0000000..de6c7cd
+--- /dev/null
++++ b/src/video/malifbdev/SDL_malifbdev.c
+@@ -0,0 +1,257 @@
++/*
++  Simple DirectMedia Layer
++  Mali fbdev EGL video driver (for Allwinner/Rockchip handhelds running the
++  vendor ARM libmali "fbdev" blob, e.g. MustardOS on the Anbernic RGxx40 series).
++
++  This driver is modelled on SDL's Vivante driver. The blob exposes a plain
++  /dev/fb0 and creates EGL window surfaces from a tiny "struct fbdev_window"
++  {width, height}. Input comes from evdev.
++
++  This software is provided 'as-is', without any express or implied warranty.
++  zlib license.
++*/
++#include "SDL_internal.h"
++
++#ifdef SDL_VIDEO_DRIVER_MALIFBDEV
++
++#include "../SDL_sysvideo.h"
++#include "../SDL_egl_c.h"
++#include "../../events/SDL_events_c.h"
++#include "SDL_malifbdevcursor.h"
++
++#ifdef SDL_INPUT_LINUXEV
++#include "../../core/linux/SDL_evdev.h"
++#endif
++
++#include <EGL/egl.h>
++#include <fcntl.h>
++#include <linux/fb.h>
++#include <sys/ioctl.h>
++#include <unistd.h>
++
++// The ARM Mali fbdev winsys native window type.
++typedef struct MALI_fbdev_window
++{
++    unsigned short width;
++    unsigned short height;
++} MALI_fbdev_window;
++
++struct SDL_VideoData
++{
++    int unused;
++};
++
++struct SDL_DisplayData
++{
++    int w, h;
++};
++
++struct SDL_WindowData
++{
++    MALI_fbdev_window native_window; // must outlive the EGL surface
++    EGLSurface egl_surface;
++};
++
++static void MALIFBDEV_Destroy(SDL_VideoDevice *device)
++{
++    SDL_free(device->internal);
++    SDL_free(device);
++}
++
++static bool MALIFBDEV_GLES_LoadLibrary(SDL_VideoDevice *_this, const char *path)
++{
++    return SDL_EGL_LoadLibrary(_this, path, (NativeDisplayType)0 /* EGL_DEFAULT_DISPLAY */, 0);
++}
++
++SDL_EGL_CreateContext_impl(MALIFBDEV)
++
++static bool MALIFBDEV_GLES_SwapWindow(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    SDL_WindowData *data = window->internal;
++    MALIFBDEV_DrawCursor(data->native_window.width, data->native_window.height);
++    return SDL_EGL_SwapBuffers(_this, data->egl_surface);
++}
++SDL_EGL_MakeCurrent_impl(MALIFBDEV)
++
++static bool MALIFBDEV_VideoInit(SDL_VideoDevice *_this)
++{
++    SDL_VideoDisplay display;
++    SDL_DisplayMode mode;
++    SDL_DisplayData *data;
++    struct fb_var_screeninfo vinfo;
++    const char *fbname = SDL_getenv("SDL_MALIFBDEV_FB");
++    int w = 640, h = 480;
++    int fd = open(fbname ? fbname : "/dev/fb0", O_RDONLY);
++
++    if (fd >= 0) {
++        if (ioctl(fd, FBIOGET_VSCREENINFO, &vinfo) == 0 && vinfo.xres > 0 && vinfo.yres > 0) {
++            w = (int)vinfo.xres;
++            h = (int)vinfo.yres;
++        }
++        close(fd);
++    }
++    {
++        const char *ow = SDL_getenv("SDL_MALIFBDEV_WIDTH");
++        const char *oh = SDL_getenv("SDL_MALIFBDEV_HEIGHT");
++        if (ow && oh && SDL_atoi(ow) > 0 && SDL_atoi(oh) > 0) {
++            w = SDL_atoi(ow);
++            h = SDL_atoi(oh);
++        }
++    }
++
++    data = (SDL_DisplayData *)SDL_calloc(1, sizeof(*data));
++    if (!data) {
++        return false;
++    }
++    data->w = w;
++    data->h = h;
++
++    SDL_zero(mode);
++    mode.w = w;
++    mode.h = h;
++    mode.format = SDL_PIXELFORMAT_ARGB8888;
++    mode.refresh_rate = 60.0f;
++
++    SDL_zero(display);
++    display.name = SDL_strdup("Mali fbdev");
++    display.desktop_mode = mode;
++    display.internal = data;
++    if (SDL_AddVideoDisplay(&display, false) == 0) {
++        return false;
++    }
++
++#ifdef SDL_INPUT_LINUXEV
++    if (!SDL_EVDEV_Init()) {
++        return false;
++    }
++#endif
++    MALIFBDEV_InitMouse();
++    return true;
++}
++
++static void MALIFBDEV_VideoQuit(SDL_VideoDevice *_this)
++{
++    MALIFBDEV_QuitMouse();
++#ifdef SDL_INPUT_LINUXEV
++    SDL_EVDEV_Quit();
++#endif
++}
++
++static bool MALIFBDEV_CreateWindow(SDL_VideoDevice *_this, SDL_Window *window, SDL_PropertiesID create_props)
++{
++    SDL_DisplayData *displaydata = SDL_GetDisplayDriverData(SDL_GetPrimaryDisplay());
++    SDL_WindowData *data = (SDL_WindowData *)SDL_calloc(1, sizeof(*data));
++    if (!data) {
++        return false;
++    }
++    window->internal = data;
++
++    // The fbdev winsys always scans out the full panel, so the surface is always display-sized.
++    data->native_window.width = (unsigned short)displaydata->w;
++    data->native_window.height = (unsigned short)displaydata->h;
++    if (window->w != displaydata->w || window->h != displaydata->h) {
++        SDL_LogWarn(SDL_LOG_CATEGORY_VIDEO, "mali: requested %dx%d but panel is %dx%d; surface is panel-sized",
++                    window->w, window->h, displaydata->w, displaydata->h);
++        SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_RESIZED, displaydata->w, displaydata->h);
++    }
++
++    data->egl_surface = EGL_NO_SURFACE;
++#ifdef SDL_VIDEO_OPENGL_EGL
++    if (window->flags & SDL_WINDOW_OPENGL) {
++        data->egl_surface = SDL_EGL_CreateSurface(_this, window, (NativeWindowType)&data->native_window);
++        if (data->egl_surface == EGL_NO_SURFACE) {
++            return SDL_SetError("mali: Can't create EGL surface");
++        }
++    }
++#endif
++    return true;
++}
++
++static void MALIFBDEV_DestroyWindow(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    SDL_WindowData *data = window->internal;
++    if (data) {
++#ifdef SDL_VIDEO_OPENGL_EGL
++        if (data->egl_surface != EGL_NO_SURFACE) {
++            SDL_EGL_DestroySurface(_this, data->egl_surface);
++        }
++#endif
++        SDL_free(data);
++    }
++    window->internal = NULL;
++}
++
++static void MALIFBDEV_SetWindowTitle(SDL_VideoDevice *_this, SDL_Window *window) {}
++static bool MALIFBDEV_SetWindowPosition(SDL_VideoDevice *_this, SDL_Window *window) { return SDL_Unsupported(); }
++static void MALIFBDEV_SetWindowSize(SDL_VideoDevice *_this, SDL_Window *window) {}
++
++static void MALIFBDEV_ShowWindow(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    SDL_SetMouseFocus(window);
++    SDL_SetKeyboardFocus(window);
++}
++
++static void MALIFBDEV_HideWindow(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    SDL_SetMouseFocus(NULL);
++    SDL_SetKeyboardFocus(NULL);
++}
++
++static void MALIFBDEV_PumpEvents(SDL_VideoDevice *_this)
++{
++#ifdef SDL_INPUT_LINUXEV
++    SDL_EVDEV_Poll();
++#endif
++}
++
++static SDL_VideoDevice *MALIFBDEV_Create(void)
++{
++    SDL_VideoDevice *device = (SDL_VideoDevice *)SDL_calloc(1, sizeof(SDL_VideoDevice));
++    SDL_VideoData *data;
++    if (!device) {
++        return NULL;
++    }
++    data = (SDL_VideoData *)SDL_calloc(1, sizeof(SDL_VideoData));
++    if (!data) {
++        SDL_free(device);
++        return NULL;
++    }
++    device->internal = data;
++    device->num_displays = 0;
++    device->free = MALIFBDEV_Destroy;
++
++    device->VideoInit = MALIFBDEV_VideoInit;
++    device->VideoQuit = MALIFBDEV_VideoQuit;
++    device->CreateSDLWindow = MALIFBDEV_CreateWindow;
++    device->SetWindowTitle = MALIFBDEV_SetWindowTitle;
++    device->SetWindowPosition = MALIFBDEV_SetWindowPosition;
++    device->SetWindowSize = MALIFBDEV_SetWindowSize;
++    device->ShowWindow = MALIFBDEV_ShowWindow;
++    device->HideWindow = MALIFBDEV_HideWindow;
++    device->DestroyWindow = MALIFBDEV_DestroyWindow;
++
++#ifdef SDL_VIDEO_OPENGL_EGL
++    device->GL_LoadLibrary = MALIFBDEV_GLES_LoadLibrary;
++    device->GL_GetProcAddress = SDL_EGL_GetProcAddressInternal;
++    device->GL_UnloadLibrary = SDL_EGL_UnloadLibrary;
++    device->GL_CreateContext = MALIFBDEV_GLES_CreateContext;
++    device->GL_MakeCurrent = MALIFBDEV_GLES_MakeCurrent;
++    device->GL_SetSwapInterval = SDL_EGL_SetSwapInterval;
++    device->GL_GetSwapInterval = SDL_EGL_GetSwapInterval;
++    device->GL_SwapWindow = MALIFBDEV_GLES_SwapWindow;
++    device->GL_DestroyContext = SDL_EGL_DestroyContext;
++#endif
++
++    device->PumpEvents = MALIFBDEV_PumpEvents;
++    return device;
++}
++
++VideoBootStrap MALIFBDEV_bootstrap = {
++    "mali",
++    "ARM Mali fbdev EGL Video Driver",
++    MALIFBDEV_Create,
++    NULL, // no ShowMessageBox implementation
++    false
++};
++
++#endif // SDL_VIDEO_DRIVER_MALIFBDEV
+diff --git a/src/video/malifbdev/SDL_malifbdevcursor.c b/src/video/malifbdev/SDL_malifbdevcursor.c
+new file mode 100644
+index 0000000..8774e4c
+--- /dev/null
++++ b/src/video/malifbdev/SDL_malifbdevcursor.c
+@@ -0,0 +1,440 @@
++/*
++  Simple DirectMedia Layer
++  This software is provided 'as-is', without any express or implied warranty.
++  zlib license.
++*/
++#include "SDL_internal.h"
++
++#ifdef SDL_VIDEO_DRIVER_MALIFBDEV
++
++#include "../SDL_sysvideo.h"
++#include "../../events/SDL_mouse_c.h"
++#include "SDL_malifbdevcursor.h"
++
++// Minimal GLES type/enum subset (loaded through SDL_GL_GetProcAddress so the driver has no GL link dependency)
++typedef unsigned int GLenum_;
++#define GL_ARRAY_BUFFER_ 0x8892
++#define GL_PIXEL_UNPACK_BUFFER_ 0x88EC
++#define GL_PIXEL_UNPACK_BUFFER_BINDING_ 0x88EF
++#define GL_ARRAY_BUFFER_BINDING_ 0x8894
++#define GL_FRAMEBUFFER_ 0x8D40
++#define GL_FRAMEBUFFER_BINDING_ 0x8CA6
++#define GL_CURRENT_PROGRAM_ 0x8B8D
++#define GL_VERTEX_ARRAY_BINDING_ 0x85B5
++#define GL_ACTIVE_TEXTURE_ 0x84E0
++#define GL_TEXTURE0_ 0x84C0
++#define GL_TEXTURE_2D_ 0x0DE1
++#define GL_TEXTURE_BINDING_2D_ 0x8069
++#define GL_BLEND_ 0x0BE2
++#define GL_DEPTH_TEST_ 0x0B71
++#define GL_CULL_FACE_ 0x0B44
++#define GL_SCISSOR_TEST_ 0x0C11
++#define GL_STENCIL_TEST_ 0x0B90
++#define GL_VIEWPORT_ 0x0BA2
++#define GL_COLOR_WRITEMASK_ 0x0C23
++#define GL_BLEND_SRC_RGB_ 0x80C9
++#define GL_BLEND_DST_RGB_ 0x80C8
++#define GL_BLEND_SRC_ALPHA_ 0x80CB
++#define GL_BLEND_DST_ALPHA_ 0x80CA
++#define GL_BLEND_EQUATION_RGB_ 0x8009
++#define GL_BLEND_EQUATION_ALPHA_ 0x883D
++#define GL_FUNC_ADD_ 0x8006
++#define GL_SRC_ALPHA_ 0x0302
++#define GL_ONE_MINUS_SRC_ALPHA_ 0x0303
++#define GL_ONE_ 1
++#define GL_TRIANGLE_STRIP_ 0x0005
++#define GL_FLOAT_ 0x1406
++#define GL_UNSIGNED_BYTE_ 0x1401
++#define GL_RGBA_ 0x1908
++#define GL_TEXTURE_MIN_FILTER_ 0x2801
++#define GL_TEXTURE_MAG_FILTER_ 0x2800
++#define GL_TEXTURE_WRAP_S_ 0x2802
++#define GL_TEXTURE_WRAP_T_ 0x2803
++#define GL_NEAREST_ 0x2600
++#define GL_CLAMP_TO_EDGE_ 0x812F
++#define GL_VERTEX_SHADER_ 0x8B31
++#define GL_FRAGMENT_SHADER_ 0x8B30
++#define GL_COMPILE_STATUS_ 0x8B81
++#define GL_LINK_STATUS_ 0x8B82
++#define GL_STREAM_DRAW_ 0x88E0
++#define GL_DRAW_BUFFER0_ 0x8825
++#define GL_BACK_ 0x0405
++#define GL_UNPACK_ALIGNMENT_ 0x0CF5
++#define GL_UNPACK_ROW_LENGTH_ 0x0CF2
++#define GL_UNPACK_SKIP_ROWS_ 0x0CF3
++#define GL_UNPACK_SKIP_PIXELS_ 0x0CF4
++#define GL_UNPACK_IMAGE_HEIGHT_ 0x806E
++#define GL_UNPACK_SKIP_IMAGES_ 0x806D
++
++typedef struct
++{
++    void (*GetIntegerv)(GLenum_, int *);
++    unsigned char (*IsEnabled)(GLenum_);
++    void (*Enable)(GLenum_);
++    void (*Disable)(GLenum_);
++    void (*BindFramebuffer)(GLenum_, unsigned);
++    void (*UseProgram)(unsigned);
++    void (*BindBuffer)(GLenum_, unsigned);
++    void (*BindVertexArray)(unsigned); // optional (GLES3+)
++    void (*GenVertexArrays)(int, unsigned *);
++    void (*DeleteVertexArrays)(int, const unsigned *);
++    void (*GenBuffers)(int, unsigned *);
++    void (*DeleteBuffers)(int, const unsigned *);
++    void (*BufferData)(GLenum_, long, const void *, GLenum_);
++    void (*ActiveTexture)(GLenum_);
++    void (*BindTexture)(GLenum_, unsigned);
++    void (*GenTextures)(int, unsigned *);
++    void (*DeleteTextures)(int, const unsigned *);
++    void (*TexParameteri)(GLenum_, GLenum_, int);
++    void (*TexImage2D)(GLenum_, int, int, int, int, int, GLenum_, GLenum_, const void *);
++    void (*PixelStorei)(GLenum_, int);
++    void (*Viewport)(int, int, int, int);
++    void (*ColorMask)(unsigned char, unsigned char, unsigned char, unsigned char);
++    void (*BlendFuncSeparate)(GLenum_, GLenum_, GLenum_, GLenum_);
++    void (*BlendEquationSeparate)(GLenum_, GLenum_);
++    unsigned (*CreateShader)(GLenum_);
++    void (*ShaderSource)(unsigned, int, const char *const *, const int *);
++    void (*CompileShader)(unsigned);
++    void (*GetShaderiv)(unsigned, GLenum_, int *);
++    void (*DeleteShader)(unsigned);
++    unsigned (*CreateProgram)(void);
++    void (*AttachShader)(unsigned, unsigned);
++    void (*BindAttribLocation)(unsigned, unsigned, const char *);
++    void (*LinkProgram)(unsigned);
++    void (*GetProgramiv)(unsigned, GLenum_, int *);
++    void (*DeleteProgram)(unsigned);
++    int (*GetUniformLocation)(unsigned, const char *);
++    void (*Uniform1i)(int, int);
++    void (*Uniform2f)(int, float, float);
++    void (*EnableVertexAttribArray)(unsigned);
++    void (*DisableVertexAttribArray)(unsigned);
++    void (*VertexAttribPointer)(unsigned, int, GLenum_, unsigned char, int, const void *);
++    void (*DrawArrays)(GLenum_, int, int);
++    void (*DrawBuffers)(int, const GLenum_ *);
++} CursorGL;
++
++typedef struct
++{
++    SDL_GLContext context; // context the GL objects below belong to
++    CursorGL gl;
++    bool gl_loaded;
++    unsigned program, vao, vbo, texture;
++    int screen_loc, tex_loc;
++    SDL_Cursor *uploaded; // cursor currently held in `texture`
++} CursorRenderer;
++
++static CursorRenderer renderer;
++
++struct SDL_CursorData
++{
++    SDL_Surface *surface; // RGBA32
++    int hot_x, hot_y;
++};
++
++// ---- SDL cursor callbacks ---------------------------------------------------------------
++
++static SDL_Cursor *MALIFBDEV_CreateCursor(SDL_Surface *surface, int hot_x, int hot_y)
++{
++    SDL_Cursor *cursor = (SDL_Cursor *)SDL_calloc(1, sizeof(*cursor));
++    SDL_CursorData *data = (SDL_CursorData *)SDL_calloc(1, sizeof(*data));
++    if (!cursor || !data) {
++        SDL_free(cursor);
++        SDL_free(data);
++        return NULL;
++    }
++    data->surface = SDL_ConvertSurface(surface, SDL_PIXELFORMAT_RGBA32);
++    if (!data->surface) {
++        SDL_free(cursor);
++        SDL_free(data);
++        return NULL;
++    }
++    data->hot_x = hot_x;
++    data->hot_y = hot_y;
++    cursor->internal = data;
++    return cursor;
++}
++
++static bool MALIFBDEV_ShowCursor(SDL_Cursor *cursor)
++{
++    // Nothing to do: MALIFBDEV_DrawCursor() reads mouse->cur_cursor / cursor_visible each frame.
++    return true;
++}
++
++static void MALIFBDEV_FreeCursor(SDL_Cursor *cursor)
++{
++    if (renderer.uploaded == cursor) {
++        renderer.uploaded = NULL; // texture is refreshed on next draw
++    }
++    if (cursor->internal) {
++        SDL_DestroySurface(cursor->internal->surface);
++        SDL_free(cursor->internal);
++    }
++    SDL_free(cursor);
++}
++
++void MALIFBDEV_InitMouse(void)
++{
++    SDL_Mouse *mouse = SDL_GetMouse();
++    mouse->CreateCursor = MALIFBDEV_CreateCursor;
++    mouse->ShowCursor = MALIFBDEV_ShowCursor;
++    mouse->FreeCursor = MALIFBDEV_FreeCursor;
++    // Use SDL's built-in default cursor image until the application sets one.
++    SDL_SetDefaultCursor(SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT));
++}
++
++// ---- GL side ----------------------------------------------------------------------------
++
++#define LOAD(name)                                                  \
++    do {                                                            \
++        gl->name = (void *)SDL_GL_GetProcAddress("gl" #name);       \
++        if (!gl->name) {                                            \
++            ok = false;                                             \
++        }                                                           \
++    } while (0)
++
++static bool LoadGL(CursorGL *gl)
++{
++    bool ok = true;
++    LOAD(GetIntegerv); LOAD(IsEnabled); LOAD(Enable); LOAD(Disable); LOAD(BindFramebuffer);
++    LOAD(UseProgram); LOAD(BindBuffer); LOAD(GenBuffers); LOAD(DeleteBuffers); LOAD(BufferData);
++    LOAD(ActiveTexture); LOAD(BindTexture); LOAD(GenTextures); LOAD(DeleteTextures);
++    LOAD(TexParameteri); LOAD(TexImage2D); LOAD(PixelStorei); LOAD(Viewport); LOAD(ColorMask);
++    LOAD(BlendFuncSeparate); LOAD(BlendEquationSeparate); LOAD(CreateShader); LOAD(ShaderSource);
++    LOAD(CompileShader); LOAD(GetShaderiv); LOAD(DeleteShader); LOAD(CreateProgram);
++    LOAD(AttachShader); LOAD(BindAttribLocation); LOAD(LinkProgram); LOAD(GetProgramiv);
++    LOAD(DeleteProgram); LOAD(GetUniformLocation); LOAD(Uniform1i); LOAD(Uniform2f);
++    LOAD(EnableVertexAttribArray); LOAD(DisableVertexAttribArray); LOAD(VertexAttribPointer);
++    LOAD(DrawArrays); LOAD(DrawBuffers);
++    // VAOs only exist on GLES3+; without them we just use plain attribute state.
++    gl->BindVertexArray = (void *)SDL_GL_GetProcAddress("glBindVertexArray");
++    gl->GenVertexArrays = (void *)SDL_GL_GetProcAddress("glGenVertexArrays");
++    gl->DeleteVertexArrays = (void *)SDL_GL_GetProcAddress("glDeleteVertexArrays");
++    return ok;
++}
++
++static unsigned CompileShader(const CursorGL *gl, GLenum_ type, const char *src)
++{
++    int status = 0;
++    unsigned sh = gl->CreateShader(type);
++    gl->ShaderSource(sh, 1, &src, NULL);
++    gl->CompileShader(sh);
++    gl->GetShaderiv(sh, GL_COMPILE_STATUS_, &status);
++    if (!status) {
++        gl->DeleteShader(sh);
++        return 0;
++    }
++    return sh;
++}
++
++static void DestroyRenderer(void)
++{
++    if (renderer.gl_loaded && renderer.context && SDL_GL_GetCurrentContext() == renderer.context) {
++        const CursorGL *gl = &renderer.gl;
++        if (renderer.texture) gl->DeleteTextures(1, &renderer.texture);
++        if (renderer.vbo) gl->DeleteBuffers(1, &renderer.vbo);
++        if (renderer.vao && gl->DeleteVertexArrays) gl->DeleteVertexArrays(1, &renderer.vao);
++        if (renderer.program) gl->DeleteProgram(renderer.program);
++    }
++    SDL_zero(renderer);
++}
++
++static bool InitRenderer(SDL_GLContext context)
++{
++    static const char *vs =
++        "attribute vec2 pos;\n"
++        "attribute vec2 uv;\n"
++        "varying vec2 v_uv;\n"
++        "void main(){ v_uv = uv; gl_Position = vec4(pos, 0.0, 1.0); }\n";
++    static const char *fs =
++        "precision mediump float;\n"
++        "varying vec2 v_uv;\n"
++        "uniform sampler2D tex;\n"
++        "void main(){ gl_FragColor = texture2D(tex, v_uv); }\n";
++    const CursorGL *gl;
++    unsigned v, f;
++    int status = 0;
++
++    DestroyRenderer();
++    renderer.context = context;
++    if (!LoadGL(&renderer.gl)) {
++        return false;
++    }
++    renderer.gl_loaded = true;
++    gl = &renderer.gl;
++
++    v = CompileShader(gl, GL_VERTEX_SHADER_, vs);
++    f = CompileShader(gl, GL_FRAGMENT_SHADER_, fs);
++    if (!v || !f) {
++        return false;
++    }
++    renderer.program = gl->CreateProgram();
++    gl->AttachShader(renderer.program, v);
++    gl->AttachShader(renderer.program, f);
++    gl->BindAttribLocation(renderer.program, 0, "pos");
++    gl->BindAttribLocation(renderer.program, 1, "uv");
++    gl->LinkProgram(renderer.program);
++    gl->DeleteShader(v);
++    gl->DeleteShader(f);
++    gl->GetProgramiv(renderer.program, GL_LINK_STATUS_, &status);
++    if (!status) {
++        return false;
++    }
++    renderer.tex_loc = gl->GetUniformLocation(renderer.program, "tex");
++    gl->GenBuffers(1, &renderer.vbo);
++    gl->GenTextures(1, &renderer.texture);
++    if (gl->GenVertexArrays && gl->BindVertexArray) {
++        gl->GenVertexArrays(1, &renderer.vao);
++    }
++    return true;
++}
++
++void MALIFBDEV_DrawCursor(int width, int height)
++{
++    SDL_Mouse *mouse = SDL_GetMouse();
++    SDL_Cursor *cursor = mouse->cur_cursor;
++    SDL_GLContext context = SDL_GL_GetCurrentContext();
++    const CursorGL *gl;
++    SDL_CursorData *cd;
++    float x0, y0, x1, y1, verts[16];
++    // saved state
++    int prog, abuf, ubuf, fbo, vao = 0, actex, tex2d, vp[4], src_rgb, dst_rgb, src_a, dst_a, eq_rgb, eq_a;
++    int cmask[4], drawbuf0;
++    unsigned char blend, depth, cull, scissor, stencil;
++
++    if (!context || !mouse->cursor_visible || !cursor || !cursor->internal || width <= 0 || height <= 0) {
++        return;
++    }
++    if (renderer.context != context && !InitRenderer(context)) {
++        DestroyRenderer();
++        renderer.context = context; // don't retry every frame
++        return;
++    }
++    if (!renderer.program) {
++        return;
++    }
++    gl = &renderer.gl;
++    cd = cursor->internal;
++
++    gl->GetIntegerv(GL_CURRENT_PROGRAM_, &prog);
++    gl->GetIntegerv(GL_ARRAY_BUFFER_BINDING_, &abuf);
++    gl->GetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING_, &ubuf);
++    gl->GetIntegerv(GL_FRAMEBUFFER_BINDING_, &fbo);
++    if (gl->BindVertexArray) {
++        gl->GetIntegerv(GL_VERTEX_ARRAY_BINDING_, &vao);
++    }
++    gl->GetIntegerv(GL_ACTIVE_TEXTURE_, &actex);
++    gl->ActiveTexture(GL_TEXTURE0_);
++    gl->GetIntegerv(GL_TEXTURE_BINDING_2D_, &tex2d);
++    gl->GetIntegerv(GL_VIEWPORT_, vp);
++    gl->GetIntegerv(GL_BLEND_SRC_RGB_, &src_rgb);
++    gl->GetIntegerv(GL_BLEND_DST_RGB_, &dst_rgb);
++    gl->GetIntegerv(GL_BLEND_SRC_ALPHA_, &src_a);
++    gl->GetIntegerv(GL_BLEND_DST_ALPHA_, &dst_a);
++    gl->GetIntegerv(GL_BLEND_EQUATION_RGB_, &eq_rgb);
++    gl->GetIntegerv(GL_BLEND_EQUATION_ALPHA_, &eq_a);
++    gl->GetIntegerv(GL_COLOR_WRITEMASK_, cmask);
++    blend = gl->IsEnabled(GL_BLEND_);
++    depth = gl->IsEnabled(GL_DEPTH_TEST_);
++    cull = gl->IsEnabled(GL_CULL_FACE_);
++    scissor = gl->IsEnabled(GL_SCISSOR_TEST_);
++    stencil = gl->IsEnabled(GL_STENCIL_TEST_);
++
++    // Draw into the default framebuffer, which is what gets presented.
++    gl->BindFramebuffer(GL_FRAMEBUFFER_, 0);
++    // FSO leaves the default framebuffer's draw buffer at GL_NONE between frames; enable it for our draw.
++    gl->GetIntegerv(GL_DRAW_BUFFER0_, &drawbuf0);
++    {
++        const GLenum_ back = GL_BACK_;
++        gl->DrawBuffers(1, &back);
++    }
++    gl->Viewport(0, 0, width, height);
++    gl->Disable(GL_DEPTH_TEST_);
++    gl->Disable(GL_CULL_FACE_);
++    gl->Disable(GL_SCISSOR_TEST_);
++    gl->Disable(GL_STENCIL_TEST_);
++    gl->Enable(GL_BLEND_);
++    gl->BlendEquationSeparate(GL_FUNC_ADD_, GL_FUNC_ADD_);
++    gl->BlendFuncSeparate(GL_SRC_ALPHA_, GL_ONE_MINUS_SRC_ALPHA_, GL_ONE_, GL_ONE_MINUS_SRC_ALPHA_);
++    gl->ColorMask(1, 1, 1, 1);
++
++    gl->UseProgram(renderer.program);
++    gl->BindTexture(GL_TEXTURE_2D_, renderer.texture);
++    if (renderer.uploaded != cursor) {
++        gl->BindBuffer(GL_PIXEL_UNPACK_BUFFER_, 0);
++        gl->PixelStorei(GL_UNPACK_ALIGNMENT_, 4);
++        gl->PixelStorei(GL_UNPACK_ROW_LENGTH_, 0);
++        gl->PixelStorei(GL_UNPACK_SKIP_ROWS_, 0);
++        gl->PixelStorei(GL_UNPACK_SKIP_PIXELS_, 0);
++        gl->PixelStorei(GL_UNPACK_IMAGE_HEIGHT_, 0);
++        gl->PixelStorei(GL_UNPACK_SKIP_IMAGES_, 0);
++        gl->TexParameteri(GL_TEXTURE_2D_, GL_TEXTURE_MIN_FILTER_, GL_NEAREST_);
++        gl->TexParameteri(GL_TEXTURE_2D_, GL_TEXTURE_MAG_FILTER_, GL_NEAREST_);
++        gl->TexParameteri(GL_TEXTURE_2D_, GL_TEXTURE_WRAP_S_, GL_CLAMP_TO_EDGE_);
++        gl->TexParameteri(GL_TEXTURE_2D_, GL_TEXTURE_WRAP_T_, GL_CLAMP_TO_EDGE_);
++        // An RGBA32 surface's pitch is always w*4 (SDL aligns pitch to 4 bytes), i.e. tightly packed.
++        gl->TexImage2D(GL_TEXTURE_2D_, 0, GL_RGBA_, cd->surface->w, cd->surface->h, 0, GL_RGBA_, GL_UNSIGNED_BYTE_, cd->surface->pixels);
++        renderer.uploaded = cursor;
++    }
++    gl->Uniform1i(renderer.tex_loc, 0);
++
++    // Pixel rectangle -> NDC (y down in window space).
++    x0 = mouse->x - (float)cd->hot_x;
++    y0 = mouse->y - (float)cd->hot_y;
++    x1 = x0 + (float)cd->surface->w;
++    y1 = y0 + (float)cd->surface->h;
++#define NX(px) (((px) / (float)width) * 2.0f - 1.0f)
++#define NY(py) (1.0f - ((py) / (float)height) * 2.0f)
++    verts[0] = NX(x0);  verts[1] = NY(y0);  verts[2] = 0.0f;  verts[3] = 0.0f;
++    verts[4] = NX(x1);  verts[5] = NY(y0);  verts[6] = 1.0f;  verts[7] = 0.0f;
++    verts[8] = NX(x0);  verts[9] = NY(y1);  verts[10] = 0.0f; verts[11] = 1.0f;
++    verts[12] = NX(x1); verts[13] = NY(y1); verts[14] = 1.0f; verts[15] = 1.0f;
++#undef NX
++#undef NY
++
++    if (renderer.vao) {
++        gl->BindVertexArray(renderer.vao);
++    }
++    gl->BindBuffer(GL_ARRAY_BUFFER_, renderer.vbo);
++    gl->BufferData(GL_ARRAY_BUFFER_, sizeof(verts), verts, GL_STREAM_DRAW_);
++    gl->EnableVertexAttribArray(0);
++    gl->EnableVertexAttribArray(1);
++    gl->VertexAttribPointer(0, 2, GL_FLOAT_, 0, 4 * sizeof(float), (const void *)0);
++    gl->VertexAttribPointer(1, 2, GL_FLOAT_, 0, 4 * sizeof(float), (const void *)(2 * sizeof(float)));
++    gl->DrawArrays(GL_TRIANGLE_STRIP_, 0, 4);
++    if (!renderer.vao) {
++        // No VAO: attribute arrays are global state, leave them as we found them (disabled by default).
++        gl->DisableVertexAttribArray(0);
++        gl->DisableVertexAttribArray(1);
++    }
++
++    // restore (the default framebuffer is still bound here)
++    {
++        const GLenum_ prev = (GLenum_)drawbuf0;
++        gl->DrawBuffers(1, &prev);
++    }
++    if (gl->BindVertexArray) {
++        gl->BindVertexArray((unsigned)vao);
++    }
++    gl->BindBuffer(GL_ARRAY_BUFFER_, (unsigned)abuf);
++    gl->BindBuffer(GL_PIXEL_UNPACK_BUFFER_, (unsigned)ubuf);
++    gl->UseProgram((unsigned)prog);
++    gl->BindTexture(GL_TEXTURE_2D_, (unsigned)tex2d);
++    gl->ActiveTexture((GLenum_)actex);
++    gl->BindFramebuffer(GL_FRAMEBUFFER_, (unsigned)fbo);
++    gl->Viewport(vp[0], vp[1], vp[2], vp[3]);
++    gl->BlendEquationSeparate((GLenum_)eq_rgb, (GLenum_)eq_a);
++    gl->BlendFuncSeparate((GLenum_)src_rgb, (GLenum_)dst_rgb, (GLenum_)src_a, (GLenum_)dst_a);
++    gl->ColorMask((unsigned char)cmask[0], (unsigned char)cmask[1], (unsigned char)cmask[2], (unsigned char)cmask[3]);
++    (blend ? gl->Enable : gl->Disable)(GL_BLEND_);
++    (depth ? gl->Enable : gl->Disable)(GL_DEPTH_TEST_);
++    (cull ? gl->Enable : gl->Disable)(GL_CULL_FACE_);
++    (scissor ? gl->Enable : gl->Disable)(GL_SCISSOR_TEST_);
++    (stencil ? gl->Enable : gl->Disable)(GL_STENCIL_TEST_);
++}
++
++void MALIFBDEV_QuitMouse(void)
++{
++    DestroyRenderer();
++}
++
++#endif // SDL_VIDEO_DRIVER_MALIFBDEV
+diff --git a/src/video/malifbdev/SDL_malifbdevcursor.h b/src/video/malifbdev/SDL_malifbdevcursor.h
+new file mode 100644
+index 0000000..5ef3624
+--- /dev/null
++++ b/src/video/malifbdev/SDL_malifbdevcursor.h
+@@ -0,0 +1,33 @@
++/*
++  Simple DirectMedia Layer
++  This software is provided 'as-is', without any express or implied warranty.
++  zlib license.
++*/
++#include "SDL_internal.h"
++
++#ifndef SDL_malifbdevcursor_h_
++#define SDL_malifbdevcursor_h_
++
++#ifdef SDL_VIDEO_DRIVER_MALIFBDEV
++
++/*
++ * Software mouse cursor.
++ *
++ * The fbdev winsys has no hardware cursor plane, so the cursor is drawn by the
++ * driver itself: it is composited onto the back buffer right before each swap.
++ * The image comes from the application's own SDL cursor (SDL_CreateCursor and
++ * friends), so applications need no special handling.
++ */
++
++// Hook the cursor callbacks into SDL's mouse subsystem. Call from VideoInit.
++extern void MALIFBDEV_InitMouse(void);
++
++// Composite the current cursor (if visible) onto the currently bound GL context's
++// default framebuffer, which is width x height pixels. Preserves all GL state it touches.
++extern void MALIFBDEV_DrawCursor(int width, int height);
++
++// Release GL resources. Call while the GL context is still current, or not at all.
++extern void MALIFBDEV_QuitMouse(void);
++
++#endif // SDL_VIDEO_DRIVER_MALIFBDEV
++#endif // SDL_malifbdevcursor_h_
+-- 
+2.47.3
+

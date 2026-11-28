@@ -1,0 +1,57 @@
+# FreeSpace Open - gptokeyb2 mapping: menus only.
+#
+# The left stick drives the mouse cursor and A/B click. FSO reads the gamepad itself for flying. Note that this
+# mouse also moves in flight: with "Mouse Input Mode" = Joy-0 FSO adds it to joystick axes 0/1 (yaw, throttle), with
+# "Mouse" it uses FSO's default mouse bindings (yaw and pitch). Joy-0 is the one that works with this setup.
+[config]
+deadzone_triggers = 3000
+mouse_scale = 6114
+mouse_delay = 14
+mouse_slow_scale = 30
+# scaled_radial: output starts at zero at the edge of the deadzone, so small stick movements stay small
+deadzone_mode = scaled_radial
+deadzone = 3500
+deadzone_scale = 7
+deadzone_delay = 16
+
+# On-screen text entry (pilot names): hold START and press Y. In that mode up/down cycle through
+# the characters (typed into the game's text field), right/A add one, left/B delete one,
+# START finishes, SELECT leaves. Same scheme the other PortMaster ports use.
+# START is the chord key because nothing in flight uses it; the triggers are fire buttons.
+charset = "alphabutt" "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz 0123456789"
+
+[controls]
+overlay = clear
+exclusive = false
+
+left_analog = mouse_movement
+
+a = mouse_left      # menus: click
+b = mouse_right
+select = esc        # back / pause / exit prompt
+
+# Everything flight-related is bound natively in FSO (see handheld/data/tables/controlconfigdefaults.tbl).
+
+start = hold_state hotkey   # chord layer, only active while START is held
+
+[controls:hotkey]
+overlay = clear
+exclusive = false
+y = push_state input
+a = enter                   # START + A is the Enter key
+x = f3                      # START + X opens the advanced options from the Options screen
+b = q                       # START + B equalizes the shields
+
+[controls:input]
+overlay = clear
+exclusive = true
+charset = "alphabutt"
+up    = prev_letter
+down  = next_letter
+right = add_letter
+left  = remove_letter
+a     = add_letter
+b     = remove_letter
+y     = toggle_case
+start = finish_text
+select = pop_state

@@ -1,0 +1,130 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: eturpin <1150573+eturpin@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 12:00:00 -0600
+Subject: [PATCH] video: mali: only claim the display where the Mali driver is
+
+With KMSDRM enabled in the same build, the Mali fbdev driver must not take the display on
+other devices. SDL only moves on to the next video driver when a driver's create function
+fails (a failing VideoInit is final), so the check is done there: the driver is available
+only when the ARM Mali kernel device exists (/dev/mali0, or /dev/mali for Utgard) and the
+panel size can be read from the framebuffer. It is also listed after KMSDRM, and it no
+longer guesses 640x480 when there is no framebuffer. SDL_MALIFBDEV_FB / _WIDTH / _HEIGHT
+force the driver on.
+---
+diff --git a/src/video/SDL_video.c b/src/video/SDL_video.c
+index 319212b..340fa1f 100644
+--- a/src/video/SDL_video.c
++++ b/src/video/SDL_video.c
+@@ -101,9 +101,6 @@ static VideoBootStrap *bootstrap[] = {
+ #ifdef SDL_VIDEO_DRIVER_WAYLAND
+     &Wayland_bootstrap,
+ #endif
+-#ifdef SDL_VIDEO_DRIVER_MALIFBDEV
+-    &MALIFBDEV_bootstrap,
+-#endif
+ #ifdef SDL_VIDEO_DRIVER_VIVANTE
+     &VIVANTE_bootstrap,
+ #endif
+@@ -137,6 +134,9 @@ static VideoBootStrap *bootstrap[] = {
+ #ifdef SDL_VIDEO_DRIVER_KMSDRM
+     &KMSDRM_bootstrap,
+ #endif
++#ifdef SDL_VIDEO_DRIVER_MALIFBDEV
++    &MALIFBDEV_bootstrap, // after KMSDRM: only used where there is no DRM device
++#endif
+ #ifdef SDL_VIDEO_DRIVER_RISCOS
+     &RISCOS_bootstrap,
+ #endif
+diff --git a/src/video/malifbdev/SDL_malifbdev.c b/src/video/malifbdev/SDL_malifbdev.c
+index de6c7cd..8628490 100644
+--- a/src/video/malifbdev/SDL_malifbdev.c
++++ b/src/video/malifbdev/SDL_malifbdev.c
+@@ -73,30 +73,56 @@ static bool MALIFBDEV_GLES_SwapWindow(SDL_VideoDevice *_this, SDL_Window *window
+ }
+ SDL_EGL_MakeCurrent_impl(MALIFBDEV)
+ 
+-static bool MALIFBDEV_VideoInit(SDL_VideoDevice *_this)
++// The panel size: from the framebuffer (/dev/fb0 or SDL_MALIFBDEV_FB), or forced with SDL_MALIFBDEV_WIDTH and _HEIGHT.
++static bool MALIFBDEV_GetPanelSize(int *w, int *h)
+ {
+-    SDL_VideoDisplay display;
+-    SDL_DisplayMode mode;
+-    SDL_DisplayData *data;
+     struct fb_var_screeninfo vinfo;
+     const char *fbname = SDL_getenv("SDL_MALIFBDEV_FB");
+-    int w = 640, h = 480;
+-    int fd = open(fbname ? fbname : "/dev/fb0", O_RDONLY);
+-
++    const char *ow = SDL_getenv("SDL_MALIFBDEV_WIDTH");
++    const char *oh = SDL_getenv("SDL_MALIFBDEV_HEIGHT");
++    bool found = false;
++    int fd;
++
++    if (ow && oh && SDL_atoi(ow) > 0 && SDL_atoi(oh) > 0) {
++        *w = SDL_atoi(ow);
++        *h = SDL_atoi(oh);
++        return true;
++    }
++    fd = open(fbname ? fbname : "/dev/fb0", O_RDONLY | O_CLOEXEC);
+     if (fd >= 0) {
+         if (ioctl(fd, FBIOGET_VSCREENINFO, &vinfo) == 0 && vinfo.xres > 0 && vinfo.yres > 0) {
+-            w = (int)vinfo.xres;
+-            h = (int)vinfo.yres;
++            *w = (int)vinfo.xres;
++            *h = (int)vinfo.yres;
++            found = true;
+         }
+         close(fd);
+     }
+-    {
+-        const char *ow = SDL_getenv("SDL_MALIFBDEV_WIDTH");
+-        const char *oh = SDL_getenv("SDL_MALIFBDEV_HEIGHT");
+-        if (ow && oh && SDL_atoi(ow) > 0 && SDL_atoi(oh) > 0) {
+-            w = SDL_atoi(ow);
+-            h = SDL_atoi(oh);
+-        }
++    return found;
++}
++
++/* Only claim the display where the ARM Mali kernel driver is present (/dev/mali0 for Midgard/Bifrost/Valhall, /dev/mali for
++   Utgard) and there is a framebuffer, so that SDL moves on to the next video driver elsewhere: SDL only falls back when a
++   driver's create function fails, not when its VideoInit fails. The SDL_MALIFBDEV_* variables force the driver on. */
++static bool MALIFBDEV_Available(void)
++{
++    int w, h;
++    bool forced = SDL_getenv("SDL_MALIFBDEV_FB") || SDL_getenv("SDL_MALIFBDEV_WIDTH");
++
++    if (!forced && access("/dev/mali0", F_OK) != 0 && access("/dev/mali", F_OK) != 0) {
++        return false;
++    }
++    return MALIFBDEV_GetPanelSize(&w, &h);
++}
++
++static bool MALIFBDEV_VideoInit(SDL_VideoDevice *_this)
++{
++    SDL_VideoDisplay display;
++    SDL_DisplayMode mode;
++    SDL_DisplayData *data;
++    int w, h;
++
++    if (!MALIFBDEV_GetPanelSize(&w, &h)) {
++        return SDL_SetError("mali: no usable framebuffer device (set SDL_MALIFBDEV_FB, or _WIDTH and _HEIGHT)");
+     }
+ 
+     data = (SDL_DisplayData *)SDL_calloc(1, sizeof(*data));
+@@ -206,8 +232,12 @@ static void MALIFBDEV_PumpEvents(SDL_VideoDevice *_this)
+ 
+ static SDL_VideoDevice *MALIFBDEV_Create(void)
+ {
+-    SDL_VideoDevice *device = (SDL_VideoDevice *)SDL_calloc(1, sizeof(SDL_VideoDevice));
++    SDL_VideoDevice *device;
+     SDL_VideoData *data;
++    if (!MALIFBDEV_Available()) {
++        return NULL;
++    }
++    device = (SDL_VideoDevice *)SDL_calloc(1, sizeof(SDL_VideoDevice));
+     if (!device) {
+         return NULL;
+     }
+-- 
+2.43.0

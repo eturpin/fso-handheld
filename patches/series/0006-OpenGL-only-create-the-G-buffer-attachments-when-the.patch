@@ -1,0 +1,240 @@
+From 739c4c1909e9b44bbf5eb319144ef49eda566c42 Mon Sep 17 00:00:00 2001
+From: eturpin <1150573+eturpin@users.noreply.github.com>
+Date: Sat, 21 Nov 2026 10:29:53 -0600
+Subject: [PATCH] OpenGL: only create the G-buffer attachments when the GPU
+ supports them
+
+opengl_setup_scene_textures() always created six color attachments. With
+CAPABILITY_GBUFFER unavailable, attachments above GL_MAX_COLOR_ATTACHMENTS are
+invalid and the scene framebuffer cannot be completed.
+
+* Move the position/normal/specular/emissive texture setup into
+  opengl_setup_gbuffer_textures() (pure move) and call it only with the
+  capability.
+* The composite (effect copy) target was hard-coded to GL_COLOR_ATTACHMENT5.
+  Track it in Scene_composite_attachment: unchanged (5) with a G-buffer,
+  GL_COLOR_ATTACHMENT1 without one. gr_opengl_copy_effect_texture() uses it.
+* The distortion pass restored the draw buffers to {0, 1}; without a G-buffer
+  attachment 1 is the composite target, so restore {0} there. Unchanged otherwise.
+
+No behaviour change on GPUs with at least 6 color attachments.
+---
+ code/graphics/opengl/gropengldraw.cpp | 166 +++++++++++++++-----------
+ 1 file changed, 94 insertions(+), 72 deletions(-)
+
+diff --git a/code/graphics/opengl/gropengldraw.cpp b/code/graphics/opengl/gropengldraw.cpp
+index 81618ed..b65fdfa 100644
+--- a/code/graphics/opengl/gropengldraw.cpp
++++ b/code/graphics/opengl/gropengldraw.cpp
+@@ -47,6 +47,9 @@ GLuint Scene_normal_texture_ms;
+ GLuint Scene_specular_texture_ms;
+ GLuint Scene_emissive_texture_ms;
+ GLuint Scene_composite_texture;
++// The scene framebuffer color attachment the composite (effect copy) texture is bound to; depends on whether the
++// G-buffer attachments exist (see opengl_setup_scene_textures())
++GLenum Scene_composite_attachment = GL_COLOR_ATTACHMENT5;
+ GLuint Scene_luminance_texture;
+ GLuint Scene_depth_texture;
+ GLuint Scene_depth_texture_ms;
+@@ -101,75 +104,11 @@ void gr_opengl_sphere(material* material_def, float  /*rad*/)
+ 	opengl_draw_sphere();
+ }
+ 
+-extern int opengl_check_framebuffer();
+-void opengl_setup_scene_textures()
++// Creates the G-buffer render targets (position, normal, specular, emissive) and attaches them to the currently
++// bound scene framebuffer as color attachments 1..4. Only possible if the GPU can bind that many targets at once
++// (CAPABILITY_GBUFFER).
++static void opengl_setup_gbuffer_textures()
+ {
+-	Scene_texture_initialized = 0;
+-
+-	if ( Cmdline_no_fbo ) {
+-		Gr_post_processing_enabled = false;
+-		Gr_enable_soft_particles = false;
+-		Gr_framebuffer_effects = {};
+-
+-		Scene_ldr_texture = 0;
+-		Scene_color_texture = 0;
+-		Scene_depth_texture = 0;
+-		return;
+-	}
+-
+-	// clamp size, if needed
+-	Scene_texture_width = gr_screen.max_w;
+-	Scene_texture_height = gr_screen.max_h;
+-
+-	if ( Scene_texture_width > GL_max_renderbuffer_size ) {
+-		Scene_texture_width = GL_max_renderbuffer_size;
+-	}
+-
+-	if ( Scene_texture_height > GL_max_renderbuffer_size) {
+-		Scene_texture_height = GL_max_renderbuffer_size;
+-	}
+-
+-	// create framebuffer
+-	glGenFramebuffers(1, &Scene_framebuffer);
+-	GL_state.BindFrameBuffer(Scene_framebuffer);
+-	opengl_set_object_label(GL_FRAMEBUFFER, Scene_framebuffer, "Scene framebuffer");
+-
+-	// setup main render texture
+-
+-	// setup high dynamic range color texture
+-	glGenTextures(1, &Scene_color_texture);
+-
+-	GL_state.Texture.SetActiveUnit(0);
+-	GL_state.Texture.SetTarget(GL_TEXTURE_2D);
+-	GL_state.Texture.Enable(Scene_color_texture);
+-
+-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+-
+-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, Scene_texture_width, Scene_texture_height, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, NULL);
+-
+-	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, Scene_color_texture, 0);
+-	opengl_set_object_label(GL_TEXTURE, Scene_color_texture, "Scene color texture");
+-
+-	// setup low dynamic range color texture
+-	glGenTextures(1, &Scene_ldr_texture);
+-
+-	GL_state.Texture.SetActiveUnit(0);
+-	GL_state.Texture.SetTarget(GL_TEXTURE_2D);
+-	GL_state.Texture.Enable(Scene_ldr_texture);
+-
+-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+-
+-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, Scene_texture_width, Scene_texture_height, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, NULL);
+-	opengl_set_object_label(GL_TEXTURE, Scene_ldr_texture, "Scene LDR texture");
+-
+ 	// setup position render texture
+ 	glGenTextures(1, &Scene_position_texture);
+ 
+@@ -242,6 +181,84 @@ void opengl_setup_scene_textures()
+ 	opengl_set_object_label(GL_TEXTURE, Scene_emissive_texture, "Scene Emissive texture");
+ 
+ 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT4, GL_TEXTURE_2D, Scene_emissive_texture, 0);
++}
++
++extern int opengl_check_framebuffer();
++void opengl_setup_scene_textures()
++{
++	Scene_texture_initialized = 0;
++
++	if ( Cmdline_no_fbo ) {
++		Gr_post_processing_enabled = false;
++		Gr_enable_soft_particles = false;
++		Gr_framebuffer_effects = {};
++
++		Scene_ldr_texture = 0;
++		Scene_color_texture = 0;
++		Scene_depth_texture = 0;
++		return;
++	}
++
++	// clamp size, if needed
++	Scene_texture_width = gr_screen.max_w;
++	Scene_texture_height = gr_screen.max_h;
++
++	if ( Scene_texture_width > GL_max_renderbuffer_size ) {
++		Scene_texture_width = GL_max_renderbuffer_size;
++	}
++
++	if ( Scene_texture_height > GL_max_renderbuffer_size) {
++		Scene_texture_height = GL_max_renderbuffer_size;
++	}
++
++	// create framebuffer
++	glGenFramebuffers(1, &Scene_framebuffer);
++	GL_state.BindFrameBuffer(Scene_framebuffer);
++	opengl_set_object_label(GL_FRAMEBUFFER, Scene_framebuffer, "Scene framebuffer");
++
++	// setup main render texture
++
++	// setup high dynamic range color texture
++	glGenTextures(1, &Scene_color_texture);
++
++	GL_state.Texture.SetActiveUnit(0);
++	GL_state.Texture.SetTarget(GL_TEXTURE_2D);
++	GL_state.Texture.Enable(Scene_color_texture);
++
++	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
++
++	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, Scene_texture_width, Scene_texture_height, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, NULL);
++
++	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, Scene_color_texture, 0);
++	opengl_set_object_label(GL_TEXTURE, Scene_color_texture, "Scene color texture");
++
++	// setup low dynamic range color texture
++	glGenTextures(1, &Scene_ldr_texture);
++
++	GL_state.Texture.SetActiveUnit(0);
++	GL_state.Texture.SetTarget(GL_TEXTURE_2D);
++	GL_state.Texture.Enable(Scene_ldr_texture);
++
++	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
++
++	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, Scene_texture_width, Scene_texture_height, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, NULL);
++	opengl_set_object_label(GL_TEXTURE, Scene_ldr_texture, "Scene LDR texture");
++
++	if (gr_opengl_is_capable(gr_capability::CAPABILITY_GBUFFER)) {
++		opengl_setup_gbuffer_textures();
++		Scene_composite_attachment = GL_COLOR_ATTACHMENT5;
++	} else {
++		// No room for the G-buffer, so the composite target takes the first attachment after the scene color
++		Scene_composite_attachment = GL_COLOR_ATTACHMENT1;
++	}
+ 
+ 	// setup compositing render texture
+ 	glGenTextures(1, &Scene_composite_texture);
+@@ -259,7 +276,7 @@ void opengl_setup_scene_textures()
+ 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, Scene_texture_width, Scene_texture_height, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, NULL);
+ 	opengl_set_object_label(GL_TEXTURE, Scene_composite_texture, "Scene Composite texture");
+ 
+-	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT5, GL_TEXTURE_2D, Scene_composite_texture, 0);
++	glFramebufferTexture2D(GL_FRAMEBUFFER, Scene_composite_attachment, GL_TEXTURE_2D, Scene_composite_texture, 0);
+ 
+ 	//Set up luminance texture (used as input for FXAA)
+ 	// also used as a light accumulation buffer during the deferred pass
+@@ -1012,7 +1029,7 @@ void gr_opengl_copy_effect_texture()
+ 
+     //Make sure we're reading from the up-to-date color texture
+     glReadBuffer(GL_COLOR_ATTACHMENT0);
+-	glDrawBuffer(GL_COLOR_ATTACHMENT5);
++	glDrawBuffer(Scene_composite_attachment);
+ 	glBlitFramebuffer(0, 0, gr_screen.max_w, gr_screen.max_h, 0, 0, gr_screen.max_w, gr_screen.max_h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+ 	glDrawBuffer(GL_COLOR_ATTACHMENT0);
+ }
+@@ -1233,8 +1250,13 @@ void gr_opengl_render_primitives_distortion(distortion_material* material_info,
+ 
+ 	opengl_render_primitives(prim_type, layout, n_verts, buffer_handle, offset, 0);
+ 
+-	GLenum buffers[] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
+-	glDrawBuffers(2, buffers);
++	if (gr_opengl_is_capable(gr_capability::CAPABILITY_GBUFFER)) {
++		GLenum buffers[] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
++		glDrawBuffers(2, buffers);
++	} else {
++		// Attachment 1 is the composite target here, which must not be drawn into by scene rendering
++		glDrawBuffer(GL_COLOR_ATTACHMENT0);
++	}
+ 
+ 	GL_CHECK_FOR_ERRORS("start of gr_opengl_render_primitives_distortion()");
+ }
+-- 
+2.47.3
+

@@ -1,0 +1,115 @@
+From c34ce1a3b96434f9d8e328b721144ce3f8239f09 Mon Sep 17 00:00:00 2001
+From: eturpin <1150573+eturpin@users.noreply.github.com>
+Date: Sat, 21 Nov 2026 20:12:09 -0600
+Subject: [PATCH] NanoVG: add -simple_strokes to draw strokes in a single pass
+
+Every stroke (HUD lines, ...) is drawn with the stencil technique: three draws with
+stencil function, stencil operation and color mask changes in between, so that a stroke
+that overlaps itself is blended once. A HUD has about a hundred strokes per frame,
+which is a few hundred draws and state changes. On drivers where every GL call is
+expensive that is a large part of the CPU time of a frame.
+
+-simple_strokes draws each stroke with one draw and no stencil. Where a translucent
+stroke overlaps itself (sharp corners) the overlap is blended twice; everywhere else the
+output is identical. It is off by default, so nothing changes unless it is asked for.
+---
+ code/cmdline/cmdline.cpp               |  7 +++++++
+ code/cmdline/cmdline.h                 |  1 +
+ code/graphics/paths/NanoVGRenderer.cpp | 23 +++++++++++++++++++++++
+ 3 files changed, 31 insertions(+)
+
+diff --git a/code/cmdline/cmdline.cpp b/code/cmdline/cmdline.cpp
+index 6ff17e1..755f9ac 100644
+--- a/code/cmdline/cmdline.cpp
++++ b/code/cmdline/cmdline.cpp
+@@ -168,6 +168,7 @@ Flag exe_params[] =
+ 	{ "-emissive_light",	"Enable emissive light from ships",			true,	0,									EASY_DEFAULT,					"Graphics",		"http://www.hard-light.net/wiki/index.php/Command-Line_Reference#-emissive_light" },
+ 	{ "-noheight",			"Disable height/parallax maps",				true,	EASY_DEFAULT | EASY_HI_MEM_OFF,		EASY_ALL_ON  | EASY_HI_MEM_ON,	"Graphics",		"http://www.hard-light.net/wiki/index.php/Command-Line_Reference#-noheight" },
+ 	{ "-no_post_process",	"Disable post-processing",					true,	EASY_DEFAULT | EASY_HI_MEM_OFF,		EASY_ALL_ON | EASY_HI_MEM_ON,	"Graphics",		"http://www.hard-light.net/wiki/index.php/Command-Line_Reference#-no_post_process" },
++	{ "-simple_strokes",	"Draw vector lines in one pass",			true,	0,									EASY_DEFAULT,					"Graphics",		"http://www.hard-light.net/wiki/index.php/Command-Line_Reference#-simple_strokes", },
+ 	{ "-soft_particles",	"Enable soft particles",					true,	EASY_ALL_ON,						EASY_DEFAULT,					"Graphics",		"http://www.hard-light.net/wiki/index.php/Command-Line_Reference#-soft_particles" },
+ 	{ "-aa",				"Enable Post-process anti-aliasing",		true,	EASY_ALL_ON  | EASY_HI_MEM_ON,		EASY_DEFAULT | EASY_HI_MEM_OFF,	"Graphics",		"http://www.hard-light.net/wiki/index.php/Command-Line_Reference#-aa" },
+ 	{ "-fb_explosions",		"Enable Framebuffer Shockwaves",			true,	EASY_ALL_ON,						EASY_DEFAULT,					"Graphics",		"http://www.hard-light.net/wiki/index.php/Command-Line_Reference#-fb_explosions", },
+@@ -328,6 +329,7 @@ WeaponSpewType Cmdline_spew_weapon_stats = WeaponSpewType::NONE;
+ int Cmdline_start_netgame = 0;
+ int Cmdline_timeout = -1;
+ int Cmdline_use_last_pilot = 0;
++bool Cmdline_simple_strokes = false; // Draw NanoVG strokes (HUD lines, ...) in a single pass without the stencil buffer
+ 
+ 
+ // FSO options -------------------------------------------------
+@@ -347,6 +349,7 @@ cmdline_parm normal_arg("-nonormal", NULL, AT_NONE);						// Cmdline_normal  --
+ cmdline_parm height_arg("-noheight", NULL, AT_NONE);						// Cmdline_height  -- enable support for parallax mapping
+ cmdline_parm softparticles_arg("-soft_particles", NULL, AT_NONE);
+ cmdline_parm no_postprocess_arg("-no_post_process", "Disables post-processing", AT_NONE);
++cmdline_parm simple_strokes_arg("-simple_strokes", nullptr, AT_NONE); // Cmdline_simple_strokes
+ cmdline_parm post_process_aa_arg("-aa", "Enables post-process antialiasing", AT_NONE);
+ cmdline_parm post_process_aa_preset_arg("-aa_preset", "Sets the AA effect to use. See the wiki for details", AT_INT);
+ cmdline_parm deprecated_fxaa_arg("-fxaa", nullptr, AT_NONE);
+@@ -2314,6 +2317,10 @@ bool SetCmdlineParams()
+ 			std::unique_ptr<json_t>(json_integer(static_cast<json_int_t>(Gr_framebuffer_effects.to_u64()))), reason);
+ 	}
+ 
++	if (simple_strokes_arg.found()) {
++		Cmdline_simple_strokes = true;
++	}
++
+ 	if ( no_postprocess_arg.found() )
+ 	{
+ 		Gr_post_processing_enabled = false;
+diff --git a/code/cmdline/cmdline.h b/code/cmdline/cmdline.h
+index 43a698b..082235c 100644
+--- a/code/cmdline/cmdline.h
++++ b/code/cmdline/cmdline.h
+@@ -72,6 +72,7 @@ extern int Cmdline_msaa_enabled;
+ 
+ // Game Speed related
+ extern int Cmdline_NoFPSCap;
++extern bool Cmdline_simple_strokes;
+ extern bool Cmdline_no_vsync;
+ 
+ // HUD related
+diff --git a/code/graphics/paths/NanoVGRenderer.cpp b/code/graphics/paths/NanoVGRenderer.cpp
+index aea397a..23602a0 100644
+--- a/code/graphics/paths/NanoVGRenderer.cpp
++++ b/code/graphics/paths/NanoVGRenderer.cpp
+@@ -19,6 +19,8 @@
+ // This code was adapted from the original NanoVG OpenGL renderer to work with the FreeSpace Open graphics API
+ 
+ #include "NanoVGRenderer.h"
++
++#include "cmdline/cmdline.h"
+ #include "tracing/tracing.h"
+ 
+ 
+@@ -740,6 +742,27 @@ void NanoVGRenderer::drawStroke(const DrawCall& call) {
+ 	GR_DEBUG_SCOPE("Draw stroke");
+ 	TRACE_SCOPE(tracing::NanoVGDrawStroke);
+ 
++	if (Cmdline_simple_strokes) {
++		// One pass, no stencil: where a translucent stroke overlaps itself (sharp corners) the overlap is blended twice.
++		// In exchange this needs a third of the draw calls and no stencil / color mask state changes, which matters on
++		// GPUs and drivers where every GL call is expensive.
++		auto simple_mat = _trianglesMaterial;
++		materialSetTexture(simple_mat, call.image);
++		gr_bind_uniform_buffer(uniform_block_type::NanoVGData, _uniformBuffer.getAlignerElementOffset(call.uniformIndex),
++		                       sizeof(nanovg_draw_data), _uniformBuffer.bufferHandle());
++
++		auto pathOffset = call.pathOffset;
++		for (size_t i = 0; i < call.pathCount; ++i) {
++			gr_render_nanovg(&simple_mat,
++			                 PRIM_TYPE_TRISTRIP,
++			                 &_vertexLayout,
++			                 _paths[pathOffset + i].strokeOffset,
++			                 _paths[pathOffset + i].strokeCount,
++			                 _vertexBuffer);
++		}
++		return;
++	}
++
+ 	auto mat = _strokeFillMaterial;
+ 	materialSetTexture(mat, call.image);
+ 	gr_bind_uniform_buffer(uniform_block_type::NanoVGData,
+-- 
+2.47.3
+

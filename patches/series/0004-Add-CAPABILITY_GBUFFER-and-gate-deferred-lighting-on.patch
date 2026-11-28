@@ -1,0 +1,145 @@
+From e40df23f20405eedb96730a3a0443a4461800392 Mon Sep 17 00:00:00 2001
+From: eturpin <1150573+eturpin@users.noreply.github.com>
+Date: Sat, 21 Nov 2026 10:29:53 -0600
+Subject: [PATCH] Add CAPABILITY_GBUFFER and gate deferred lighting on it
+
+Deferred lighting needs the G-buffer render targets (color, position, normal,
+specular, emissive) plus the composite target bound at once: 6 color
+attachments. Desktop OpenGL guarantees 8, but OpenGL ES only guarantees 4, and
+real GPUs have that few (e.g. Mali-G31: GL_MAX_DRAW_BUFFERS == 4).
+
+Until now the OpenGL ES path merely printed a Warning when fewer than 6 draw
+buffers were available (and with an inverted condition), then rendered
+incorrectly or failed.
+
+Add gr_capability::CAPABILITY_GBUFFER, which describes the hardware, and make
+light_deferred_enabled() / light_deferredcockpit_enabled() (the user option)
+require it. Every existing caller of those functions is therefore correct
+without further changes. OpenGL queries GL_MAX_DRAW_BUFFERS and
+GL_MAX_COLOR_ATTACHMENTS once at startup (on all GL builds, not only ES) and
+Vulkan reports true.
+
+No behaviour change on GPUs that have at least 6 targets.
+---
+ code/graphics/2d.h                 |  3 +++
+ code/graphics/opengl/gropengl.cpp  | 27 +++++++++++++++++----------
+ code/graphics/vulkan/gr_vulkan.cpp |  2 ++
+ code/lighting/lighting.cpp         |  9 +++++++++
+ 4 files changed, 31 insertions(+), 10 deletions(-)
+
+diff --git a/code/graphics/2d.h b/code/graphics/2d.h
+index 5533eff..c936dcd 100644
+--- a/code/graphics/2d.h
++++ b/code/graphics/2d.h
+@@ -393,6 +393,9 @@ enum class gr_capability {
+ 	CAPABILITY_DISTORTION,
+ 	CAPABILITY_POST_PROCESSING,
+ 	CAPABILITY_DEFERRED_LIGHTING,
++	// The renderer can bind the full set of render targets the deferred G-buffer needs at once. This describes the
++	// hardware; whether deferred lighting is actually used is a user option (see light_deferred_enabled()).
++	CAPABILITY_GBUFFER,
+ 	CAPABILITY_SHADOWS,
+ 	CAPABILITY_THICK_OUTLINE,
+ 	CAPABILITY_BATCHED_SUBMODELS,
+diff --git a/code/graphics/opengl/gropengl.cpp b/code/graphics/opengl/gropengl.cpp
+index 1c0f5cf..14ca72f 100644
+--- a/code/graphics/opengl/gropengl.cpp
++++ b/code/graphics/opengl/gropengl.cpp
+@@ -54,6 +54,11 @@
+ // minimum GL / GLES version we can reliably support is 3.2
+ static const int MIN_REQUIRED_GL_VERSION = 32;
+ 
++// number of simultaneous color attachments the deferred G-buffer needs (color, position, normal, specular, emissive + composite)
++// Desktop OpenGL guarantees 8, OpenGL ES only guarantees 4.
++static const int GBUFFER_REQUIRED_TARGETS = 6;
++static bool GL_gbuffer_supported = true;
++
+ // minimum GLSL version we can reliably support is 110
+ static const int MIN_REQUIRED_GLSL_VERSION = 150;
+ 
+@@ -1450,6 +1455,16 @@ bool gr_opengl_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps)
+ 	mprintf(("  OpenGL Version   : %s\n", glGetString(GL_VERSION)));
+ 	mprintf(( "  GLSL Version	  : %s\n", glGetString(GL_SHADING_LANGUAGE_VERSION)));
+ 	mprintf(( "\n" ));
++
++	GLint max_draw_buffers = 0;
++	GLint max_color_attachments = 0;
++	glGetIntegerv(GL_MAX_DRAW_BUFFERS, &max_draw_buffers);
++	glGetIntegerv(GL_MAX_COLOR_ATTACHMENTS, &max_color_attachments);
++	GL_gbuffer_supported = max_draw_buffers >= GBUFFER_REQUIRED_TARGETS && max_color_attachments >= GBUFFER_REQUIRED_TARGETS;
++	mprintf(("  Max draw buffers / color attachments : %d / %d\n", max_draw_buffers, max_color_attachments));
++	if (!GL_gbuffer_supported) {
++		mprintf(("  Deferred lighting not supported: it needs %d simultaneous render targets\n", GBUFFER_REQUIRED_TARGETS));
++	}
+ 	mprintf(("Extensions: \n"));
+ 	mprintf(("  Geo shader support : %s\n", GLAD_GL_ARB_gpu_shader5 ? NOX("YES") : NOX("NO")));
+ 	mprintf(("  Layered viewport support : %s\n", GLAD_GL_ARB_shader_viewport_layer_array ? NOX("YES") : NOX("NO")));
+@@ -1457,16 +1472,6 @@ bool gr_opengl_init(std::unique_ptr<os::GraphicsOperations>&& graphicsOps)
+ 	mprintf(("  BPTC texture support : %s\n", GLAD_GL_ARB_texture_compression_bptc ? NOX("YES") : NOX("NO")));
+ 
+ 	#ifdef USE_OPENGL_ES
+-	GLint maxBuffers;
+-	glGetIntegerv(GL_MAX_DRAW_BUFFERS, &maxBuffers);
+-	mprintf(("  Max draw buffers : %d\n", maxBuffers));
+-
+-	if (maxBuffers < 6 && (Cmdline_deferred_lighting_cockpit || Cmdline_no_deferred_lighting != 0)) {
+-		Warning(LOCATION,
+-			"Deferred lightning is enabled in settings but the gpu does not support the minimum of 6 draw buffers. "
+-			"This will result in rendering errors.");
+-	}
+-	
+ 	mprintf(("  Depth Clamp support : %s\n", GLAD_GL_EXT_depth_clamp ? NOX("YES") : NOX("NO")));
+ 	mprintf(("  HW Cull distance support : %s\n", GLAD_GL_EXT_clip_cull_distance ? NOX("YES") : NOX("NO")));
+ 	mprintf(("  Precompiled shaders support : %s\n", GLAD_GL_OES_get_program_binary ? NOX("YES") : NOX("NO")));
+@@ -1616,6 +1621,8 @@ bool gr_opengl_is_capable(gr_capability capability)
+ 		return Gr_post_processing_enabled  && !Cmdline_no_fbo;
+ 	case gr_capability::CAPABILITY_DEFERRED_LIGHTING:
+ 		return !Cmdline_no_fbo && light_deferred_enabled();
++	case gr_capability::CAPABILITY_GBUFFER:
++		return GL_gbuffer_supported;
+ 	case gr_capability::CAPABILITY_SHADOWS:
+ 			return !Cmdline_no_geo_sdr_effects || (GLAD_GL_ARB_vertex_attrib_binding && GLAD_GL_ARB_shader_viewport_layer_array && GLAD_GL_ARB_gpu_shader5);
+ 	case gr_capability::CAPABILITY_THICK_OUTLINE:
+diff --git a/code/graphics/vulkan/gr_vulkan.cpp b/code/graphics/vulkan/gr_vulkan.cpp
+index c751fe8..091b94f 100644
+--- a/code/graphics/vulkan/gr_vulkan.cpp
++++ b/code/graphics/vulkan/gr_vulkan.cpp
+@@ -93,6 +93,8 @@ bool vulkan_is_capable(gr_capability capability)
+ 		return Gr_post_processing_enabled;
+ 	case gr_capability::CAPABILITY_DEFERRED_LIGHTING:
+ 		return light_deferred_enabled();
++	case gr_capability::CAPABILITY_GBUFFER:
++		return true;
+ 	case gr_capability::CAPABILITY_SHADOWS:
+ 		// Depth clamp is a hard requirement, not a nice-to-have: the shadow pass
+ 		// relies on it so geometry beyond the light frustum's far plane still
+diff --git a/code/lighting/lighting.cpp b/code/lighting/lighting.cpp
+index f60509e..fad9605 100644
+--- a/code/lighting/lighting.cpp
++++ b/code/lighting/lighting.cpp
+@@ -146,6 +146,11 @@ static auto DeferredCockpitLightingOption = options::OptionBuilder<bool>("Graphi
+ 
+ bool light_deferred_enabled()
+ {
++	// The option only applies if the renderer can actually bind a G-buffer
++	if (!gr_is_capable(gr_capability::CAPABILITY_GBUFFER)) {
++		return false;
++	}
++
+ 	if (Using_in_game_options) {
+ 		static bool isToggledOn = DeferredLightingOption->getValue();
+ 		// This used to get the value of the option object itself,
+@@ -161,6 +166,10 @@ bool light_deferred_enabled()
+ 
+ bool light_deferredcockpit_enabled()
+ {
++	if (!gr_is_capable(gr_capability::CAPABILITY_GBUFFER)) {
++		return false;
++	}
++
+ 	if (Using_in_game_options) {
+ 		static bool isToggledOn = DeferredCockpitLightingOption->getValue();
+ 		// Note, the above comment within light_deferred_enabled()
+-- 
+2.47.3
+

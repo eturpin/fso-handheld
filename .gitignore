@@ -1,0 +1,12 @@
+# build outputs, downloaded toolchain and sources, local notes
+/attic/
+/build/
+/dist/
+/logs/
+/toolchain/
+/sdl3-src/
+/src/
+/upstream/
+/host-tools/
+/docs/TODO.md
+/tools/*/*.so

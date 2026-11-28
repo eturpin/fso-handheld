@@ -1,0 +1,33 @@
+From 0cd802d7713ae7be687cc220b6fa5ba97a003ca3 Mon Sep 17 00:00:00 2001
+From: eturpin <1150573+eturpin@users.noreply.github.com>
+Date: Sat, 21 Nov 2026 20:12:09 -0600
+Subject: [PATCH] OpenGL: sample the bloom textures with the nearest mip filter
+
+The bloom shaders only ever read whole mip levels (textureLod with an integer level), so
+the mip filter of LINEAR_MIPMAP_LINEAR never has anything to blend and the result is
+the same as with LINEAR_MIPMAP_NEAREST. The difference is for the hardware: a bilinear
+lookup in one level instead of a trilinear one, which costs twice as much on some GPUs
+(Mali, for example).
+---
+ code/graphics/opengl/gropenglpostprocessing.cpp | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/code/graphics/opengl/gropenglpostprocessing.cpp b/code/graphics/opengl/gropenglpostprocessing.cpp
+index 4bee4d5..96cc938 100644
+--- a/code/graphics/opengl/gropenglpostprocessing.cpp
++++ b/code/graphics/opengl/gropenglpostprocessing.cpp
+@@ -899,7 +899,10 @@ void opengl_setup_bloom_textures()
+ 
+ 		glGenerateMipmap(GL_TEXTURE_2D);
+ 
+-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
++		// The bloom shaders only ever sample whole mip levels (textureLod with an integer level), so the mip
++		// filter never has anything to blend. Choosing the nearest mip makes that explicit: the result is identical,
++		// but the hardware does a bilinear lookup in one level instead of a trilinear one (two on some GPUs).
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_NEAREST);
+ 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+ 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+ 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+-- 
+2.47.3
+
