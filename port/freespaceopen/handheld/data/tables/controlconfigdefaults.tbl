@@ -12,7 +12,7 @@
 ;   R2 fire primary, R1 fire secondary, L1 afterburner, L3 countermeasure, R3 full throttle
 ;   D-pad (usable with the left thumb while aiming): targeting
 ;   A match speed, B equalize shields, X / Y cycle primary / secondary weapons
-;   L2 is held as a modifier for rare actions; that layer is done by gptokeyb2 (fso.gptk) with keys.
+;   L2 is held as a modifier for rare actions and the communications menu; that layer is done by gptokeyb2 (fso.gptk) with keys.
 ; A and B also arrive as mouse clicks from gptokeyb2 (menu cursor), which FSO adds to joystick buttons 0 and 1
 ; in Joy-0 mode, so only actions that are harmless when triggered twice are put on them.
 #ControlConfigOverride
@@ -128,8 +128,8 @@ $Bind: TARGET_NEXT
     $Input: 131
 
 ; --- views ---------------------------------------------------------------------------------------------------------
-; FSO puts these on the hat by default, which is targeting here; they get keys instead (no default keys exist),
-; which the L2 layer sends from the right stick.
+; FSO puts these on the hat by default, which is targeting here, so the hat bindings are cleared. They get keys instead
+; (they have no default keys) so that they can still be used, or bound to a button in Options > Controls.
 $Bind: PADLOCK_UP
   $Primary:
     $Controller: CID_KEYBOARD

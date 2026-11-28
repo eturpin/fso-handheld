@@ -56,16 +56,17 @@ stick position it had when you pressed L2).
 | Input | Action | FSO key |
 |---|---|---|
 | L2 + A | communications menu (wingman orders) | C |
-| L2 + D-pad up / right / down / left | menu choices 1 / 2 / 3 / 4 (for the communications menu) | 1-4 |
+| L2 + D-pad up / right / down / left | menu entries 1 / 2 / 3 / 4 | 1-4 |
+| L2 + left stick up / right / down / left | menu entries 5 / 6 / 7 / 8 | 5-8 |
+| L2 + L3 / R3 | menu entries 9 / 10 | 9 / 0 |
+| L2 + right stick down / up | next / previous page of a long menu | Page Down / Up |
 | L2 + R1 | enter subspace: ends the mission when you are told to depart | Alt-J |
 | L2 + B | request rearm and repair | Shift-R |
 | L2 + X | secondary weapon firing rate (single / dual) | Shift-/ |
 | L2 + Y | target the next escort ship | E |
 | L2 + R2 | forward thrust (hold) | A |
 | L2 + L1 | toggle automatic speed matching | Alt-M |
-| L2 + R3 | toggle automatic targeting | Alt-H |
-| L2 + right stick up / down / left / right | look up / back / left / right | Alt-Keypad 8/2/4/6 |
-| L2 + START | Enter | Enter |
+| L2 + START | toggle automatic targeting | Alt-H |
 | L2 + SELECT | open FSO's advanced options from the Options screen | F3 |
 
 ## The training missions
@@ -84,10 +85,16 @@ The tutorial tells you which **keyboard** key to press. On the gamepad:
 | E (escort ship) | L2 + Y |
 | . (cycle primary) | X |
 | Shift-/ (firing rate) | L2 + X |
-| C (communications) | L2 + A, then L2 + D-pad for the choices |
+| C (communications) | L2 + A, then keep L2 held and pick the entry (see below) |
 | Shift-R (rearm) | L2 + B |
 | Alt-M (auto speed matching) | L2 + L1 |
-| Alt-H (auto targeting) | L2 + R3 |
+| Alt-H (auto targeting) | L2 + START |
+
+## Giving wingmen orders
+
+Hold L2 the whole time: press A to open the communications menu, then pick each entry by its number (the menu shows them):
+D-pad up / right / down / left = 1-4, left stick up / right / down / left = 5-8, L3 = 9, R3 = 10, right stick down / up =
+next / previous page. Each level of the menu shows the numbers next to its entries. SELECT (Esc) closes the menu.
 
 ## Menus
 
@@ -117,6 +124,8 @@ Click the text field first, then press START. While text entry is on, the button
 * "Mouse Input Mode" in the options must stay on **Joy-0** (the launcher sets it on the first run).
 * A and B also send mouse clicks for the menus, which FSO counts as joystick buttons 0 and 1 in Joy-0 mode; that is why they
   carry actions that do no harm if they happen twice.
+* The views (look up / back / left / right) are not on the gamepad: the D-pad is used for targeting. They are on the keys
+  Alt-Keypad 8 / 2 / 4 / 6 and can be bound to a button in Options > Controls.
 * All bindings can be changed in Options > Controls. Pilots use the "default" preset, which comes from this port's table, so a
   change to the port's table applies to existing pilots unless their controls were customised.
 

@@ -54,7 +54,9 @@ Reports from other devices are welcome (open an issue).
 * **Mouse in flight:** gptokeyb2 turns the left stick into the menu cursor, and that mouse movement also reaches FSO in
   flight. With "Mouse Input Mode" set to Joy-0 (the launcher's default) it is added to roll and throttle; an intermittent
   diagonal drift has been seen once and not reproduced. Making flight ignore the mouse entirely would be more robust.
-* **Controls on other devices:** the control table uses SDL gamepad numbering and was only checked on the RG40XX H.
+* **Controls on other devices:** the layout (right stick aims, hold L2 for rare commands and the communications menu) was
+  only tested on the RG40XX H. It uses SDL gamepad numbering, so other devices SDL recognises as a gamepad should map the
+  same way, but devices without stick clicks or with different shoulder buttons may need changes.
 * An SDL3-over-SDL2 shim ([bmdhacks/SDL `sdl2-backend`](https://github.com/bmdhacks/SDL/tree/sdl2-backend)) was tried
   instead of the driver: video works through muOS' SDL2, but there is no visible mouse cursor, so FSO's menus are unusable.
 

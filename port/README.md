@@ -76,10 +76,11 @@ type (see below).
 | X / Y | cycle primary / secondary weapons |
 | SELECT | pause / back |
 
-**Hold L2** for the rare commands: L2 + A = communications menu (wingman orders; L2 + D-pad picks choices 1-4),
+**Hold L2** for the rare commands: L2 + A = communications menu (wingman orders; keep L2 held and pick the entries by
+number: D-pad = 1-4, left stick = 5-8 clockwise from up, L3 / R3 = 9 / 10, right stick down / up = next / previous page),
 L2 + R1 = enter subspace (ends the mission when you are told to depart), L2 + B = request rearm, L2 + X = secondary firing
-rate, L2 + Y = target escort ship, L2 + R2 = forward thrust, L2 + L1 / R3 = automatic speed matching / targeting,
-L2 + right stick = look around, L2 + SELECT = advanced options (in the Options screen).
+rate, L2 + Y = target escort ship, L2 + R2 = forward thrust, L2 + L1 / START = automatic speed matching / targeting,
+L2 + SELECT = advanced options (in the Options screen).
 
 **The tutorial** names keyboard keys; `docs/CONTROLS.md` has a table of which button each one is (for example "A" = hold
 L2 + R2, "Alt-J" = L2 + R1, "C" = L2 + A).

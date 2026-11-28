@@ -37,24 +37,27 @@ l2 = hold_state hotkey
 [controls:hotkey]
 overlay = clear
 exclusive = true
-a = c                       # communications menu
-up = 1                      # menu choices 1-4
+a = c                       # communications menu; pick its entries with the number keys below
+up = 1                      # menu entries 1-4: D-pad clockwise from up
 right = 2
 down = 3
 left = 4
+left_analog_up = 5          # menu entries 5-8: left stick clockwise from up
+left_analog_right = 6
+left_analog_down = 7
+left_analog_left = 8
+l3 = 9
+r3 = 0                      # 10th entry
+right_analog_down = pagedown    # long menus (lists of ships) have more pages
+right_analog_up = pageup
 b = R                       # Shift-R: request rearm
 x = ?                       # Shift-/: secondary weapon firing rate
 y = e                       # target next escort ship
 r1 = j add_alt              # Alt-J: enter subspace (end mission)
 r2 = a                      # forward thrust (the tutorial asks for it)
 l1 = m add_alt              # Alt-M: toggle auto speed matching
-r3 = h add_alt              # Alt-H: toggle auto targeting
-start = enter
+start = h add_alt           # Alt-H: toggle auto targeting
 select = f3                 # advanced options (in the Options screen)
-right_analog_up = numpad8 add_alt       # views: look up / back / left / right
-right_analog_down = numpad2 add_alt
-right_analog_left = numpad4 add_alt
-right_analog_right = numpad6 add_alt
 
 [controls:input]
 overlay = clear
