@@ -11,14 +11,44 @@ sticks and an OpenGL ES 3.2 driver. Other Mali handhelds that use the same `libm
 
 ## Installing the game data
 
-Copy these files from your Freespace 2 installation into `ports/freespaceopen/` on the SD card:
+The port needs the data files of a retail copy of Freespace 2: 9 `.vp` files (about 1.2 GB) and, optionally, the 10
+`.mve` cutscenes (about 0.7 GB). They are the same whichever way you get them.
 
-| from the install | to |
-|---|---|
-| `Root_fs2.vp`, `smarty_fs2.vp`, `sparky_fs2.vp`, `sparky_hi_fs2.vp`, `stu_fs2.vp`, `tango1_fs2.vp`, `tango2_fs2.vp`, `tango3_fs2.vp`, `warble_fs2.vp` | `ports/freespaceopen/` |
-| the `.mve` cutscenes (`INTRO.MVE`, `COLOSSUS.MVE`, `MONO1-4.MVE`, `BASTION.MVE`, `ENDPART1.MVE`, `ENDPRT2A/B.MVE`; on GOG in `data2/` and `data3/`) | `ports/freespaceopen/data/movies/` |
+### 1. Get the files
 
-The cutscenes are optional. File names may be in capitals; the launcher converts them.
+**GOG, on Linux or macOS (no install needed).** GOG sells Freespace 2 as one installer, `setup_freespace2_<version>.exe`
+(download the offline "backup" installer from your GOG library). [innoextract](https://constexpr.org/innoextract/)
+unpacks it without running it (on Debian/Ubuntu: `sudo apt install innoextract`; on macOS: `brew install innoextract`):
+
+```
+mkdir fs2 && cd fs2
+innoextract /path/to/setup_freespace2_2.0.0.8.exe
+```
+
+This creates a folder `app/` with the game: the `.vp` files are directly in `app/`, the cutscenes are in `app/data2/` and
+`app/data3/`. (Tested with `setup_freespace2_2.0.0.8.exe` and innoextract 1.9.)
+
+**GOG, on Windows.** Run the installer (or install through GOG Galaxy). The install folder has the same layout as `app/`
+above.
+
+**Steam.** In Steam, right-click Freespace 2 > Manage > Browse local files to open the game folder; the `.vp` files are
+there. (Not tested with a Steam copy.)
+
+**Knossos.NET.** If you already use [Knossos.NET](https://knossoslauncher.com/) on a PC, it can install the retail game
+from the GOG installer; the files above are then in its Freespace 2 folder.
+
+### 2. Copy them to the SD card
+
+| files | where they are | copy to |
+|---|---|---|
+| `Root_fs2.vp`, `smarty_fs2.vp`, `sparky_fs2.vp`, `sparky_hi_fs2.vp`, `stu_fs2.vp`, `tango1_fs2.vp`, `tango2_fs2.vp`, `tango3_fs2.vp`, `warble_fs2.vp` | the top of the game folder (`app/`) | `ports/freespaceopen/` |
+| `INTRO.MVE`, `COLOSSUS.MVE`, `MONO1.MVE` | `data2/` | `ports/freespaceopen/data/movies/` (create it) |
+| `BASTION.MVE`, `ENDPART1.MVE`, `ENDPRT2A.MVE`, `ENDPRT2B.MVE`, `MONO2.MVE`, `MONO3.MVE`, `MONO4.MVE` | `data3/` | `ports/freespaceopen/data/movies/` |
+
+On muOS `ports/` is `/mnt/sdcard/ports/`. Ignore the other `.vp` files in `data2/` and `data3/` (copies, and the CD
+versions `tangoA`/`tangoB`) and everything else (the Windows programs, FRED documentation). The cutscenes are optional,
+and their names may stay in capitals: the launcher renames them. If `Root_fs2.vp` is missing, the game shows a message
+instead of starting.
 
 ## Controls
 

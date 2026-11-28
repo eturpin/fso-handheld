@@ -14,8 +14,9 @@ official PortMaster catalogue: you install it by copying files.
 2. Unzip it and copy, on the SD card:
    * `Freespace Open.sh` into the Ports folder (`ROMS/PORTS/` on muOS),
    * the `freespaceopen/` folder into `ports/` (on muOS: `/mnt/sdcard/ports/freespaceopen/`).
-3. Copy the `.vp` files of your Freespace 2 installation (and optionally the `.mve` cutscenes) into
-   `ports/freespaceopen/`, as described in [port/README.md](port/README.md#installing-the-game-data).
+3. Add the game data from your own Freespace 2: 9 `.vp` files into `ports/freespaceopen/` and, optionally, the cutscenes
+   into `ports/freespaceopen/data/movies/`. [port/README.md](port/README.md#installing-the-game-data) explains how to get
+   them out of the GOG installer (with innoextract, no Windows needed) or from a Steam or Windows install.
 4. Start "Freespace Open" from the Ports menu.
 
 Controls, settings and performance notes are in [port/README.md](port/README.md); the full control map is in
