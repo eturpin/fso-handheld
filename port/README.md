@@ -59,34 +59,37 @@ instead of starting.
 
 ## Controls
 
-The first time you start, create a pilot: at the pilot screen click the name field with the cursor, then hold START and
-press Y to type (see below).
+The first time you start, create a pilot: at the pilot screen click the name field with the cursor, then press START to
+type (see below).
 
-**Flying** (drone-style, "mode 2"; the full map with a diagram is in `docs/CONTROLS.md` of https://github.com/eturpin/fso-handheld):
+**Flying** (the right stick aims; the full map with a diagram is in `docs/CONTROLS.md` of https://github.com/eturpin/fso-handheld):
 
 | | |
 |---|---|
-| Left stick up / down | throttle up / down (it keeps its speed when you let go) |
-| Left stick left / right | yaw |
-| Right stick up / down | pitch |
-| Right stick left / right | roll |
-| R2 / L2 | fire primary / secondary weapons |
-| R1 / L1 | afterburner / match target speed |
-| X / Y | target next closest hostile / next ship |
-| A / B | target closest attacker / launch countermeasure |
-| L3 / R3 (stick clicks) | full throttle / zero throttle |
-| D-pad | look up / left / right / back |
-| SELECT | pause / back (also targets the ship in the reticle) |
+| Right stick | pitch (up / down) and yaw (left / right) |
+| Left stick | throttle up / down (it keeps its speed when you let go) and roll (left / right) |
+| R2 / R1 | fire primary / secondary weapons |
+| L1 | afterburner |
+| L3 / R3 (stick clicks) | launch countermeasure / full throttle |
+| D-pad | targeting: up = next closest hostile, down = closest attacker, left = ship in reticle, right = next ship |
+| A / B | match target speed / equalize shields |
+| X / Y | cycle primary / secondary weapons |
+| SELECT | pause / back |
+
+**Hold L2** for the rare commands: L2 + A = communications menu (wingman orders; L2 + D-pad picks choices 1-4),
+L2 + R1 = enter subspace (ends the mission when you are told to depart), L2 + B = request rearm, L2 + X = secondary firing
+rate, L2 + Y = target escort ship, L2 + R2 = forward thrust, L2 + L1 / R3 = automatic speed matching / targeting,
+L2 + right stick = look around, L2 + SELECT = advanced options (in the Options screen).
+
+**The tutorial** names keyboard keys; `docs/CONTROLS.md` has a table of which button each one is (for example "A" = hold
+L2 + R2, "Alt-J" = L2 + R1, "C" = L2 + A).
 
 **Menus:** left stick moves the cursor, A clicks, B right-clicks, SELECT is Esc.
 
-**START chord** (hold START, then press): Y = on-screen text entry, A = Enter, B = equalize shields, X = FSO's advanced options
-(from the Options screen).
-
-**Typing** (pilot names): click the text field, hold START and press Y. Then D-pad up / down cycles through the characters, right
+**Typing** (pilot names): click the text field and press START. Then D-pad up / down cycles through the characters, right
 or A adds the one shown, left or B deletes one, Y switches between capitals and lower case, START finishes and SELECT leaves.
 
-All flight bindings can be changed in the game's Options > Controls screen.
+All flight bindings can be changed in the game's Options > Controls screen. Keep "Mouse Input Mode" on Joy-0.
 
 ## Performance
 

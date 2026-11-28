@@ -52,7 +52,7 @@ Reports from other devices are welcome (open an issue).
 * **Rotated panels** (RG28XX) are not supported: muOS rotates inside its own SDL2, and this SDL3 driver does not.
   muOS' SDL2 driver ([JohnnyonFlame/SDL-malifbdev-rot](https://github.com/JohnnyonFlame/SDL-malifbdev-rot)) shows how.
 * **Mouse in flight:** gptokeyb2 turns the left stick into the menu cursor, and that mouse movement also reaches FSO in
-  flight. With "Mouse Input Mode" set to Joy-0 (the launcher's default) it is added to yaw and throttle; an intermittent
+  flight. With "Mouse Input Mode" set to Joy-0 (the launcher's default) it is added to roll and throttle; an intermittent
   diagonal drift has been seen once and not reproduced. Making flight ignore the mouse entirely would be more robust.
 * **Controls on other devices:** the control table uses SDL gamepad numbering and was only checked on the RG40XX H.
 * An SDL3-over-SDL2 shim ([bmdhacks/SDL `sdl2-backend`](https://github.com/bmdhacks/SDL/tree/sdl2-backend)) was tried

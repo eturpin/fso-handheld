@@ -1,7 +1,7 @@
-# FreeSpace Open - gptokeyb2 mapping: menus only.
+# FreeSpace Open - gptokeyb2 mapping: menu cursor, text entry, and the L2 layer of rare actions.
 #
 # The left stick drives the mouse cursor and A/B click. FSO reads the gamepad itself for flying. Note that this
-# mouse also moves in flight: with "Mouse Input Mode" = Joy-0 FSO adds it to joystick axes 0/1 (yaw, throttle), with
+# mouse also moves in flight: with "Mouse Input Mode" = Joy-0 FSO adds it to joystick axes 0/1 (roll, throttle), with
 # "Mouse" it uses FSO's default mouse bindings (yaw and pitch). Joy-0 is the one that works with this setup.
 [config]
 deadzone_triggers = 3000
@@ -14,10 +14,8 @@ deadzone = 3500
 deadzone_scale = 7
 deadzone_delay = 16
 
-# On-screen text entry (pilot names): hold START and press Y. In that mode up/down cycle through
-# the characters (typed into the game's text field), right/A add one, left/B delete one,
-# START finishes, SELECT leaves. Same scheme the other PortMaster ports use.
-# START is the chord key because nothing in flight uses it; the triggers are fire buttons.
+# On-screen text entry (pilot names): press START. In that mode up/down cycle through the characters (typed into
+# the game's text field), right/A add one, left/B delete one, Y switches case, START finishes (Enter), SELECT leaves.
 charset = "alphabutt" "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz 0123456789"
 
 [controls]
@@ -26,21 +24,37 @@ exclusive = false
 
 left_analog = mouse_movement
 
-a = mouse_left      # menus: click
-b = mouse_right
+a = mouse_left      # menus: click (in flight FSO reads A itself: match target speed)
+b = mouse_right     # (in flight: equalize shields)
 select = esc        # back / pause / exit prompt
+start = push_state input    # on-screen text entry (pilot names); START again finishes with Enter
 
 # Everything flight-related is bound natively in FSO (see handheld/data/tables/controlconfigdefaults.tbl).
-
-start = hold_state hotkey   # chord layer, only active while START is held
+# Hold L2 for the rare actions below; while it is held the gamepad is hidden from FSO (exclusive), so the
+# buttons do only what is listed here. Keys are FSO's default keyboard bindings.
+l2 = hold_state hotkey
 
 [controls:hotkey]
 overlay = clear
-exclusive = false
-y = push_state input
-a = enter                   # START + A is the Enter key
-x = f3                      # START + X opens the advanced options from the Options screen
-b = q                       # START + B equalizes the shields
+exclusive = true
+a = c                       # communications menu
+up = 1                      # menu choices 1-4
+right = 2
+down = 3
+left = 4
+b = R                       # Shift-R: request rearm
+x = ?                       # Shift-/: secondary weapon firing rate
+y = e                       # target next escort ship
+r1 = j add_alt              # Alt-J: enter subspace (end mission)
+r2 = a                      # forward thrust (the tutorial asks for it)
+l1 = m add_alt              # Alt-M: toggle auto speed matching
+r3 = h add_alt              # Alt-H: toggle auto targeting
+start = enter
+select = f3                 # advanced options (in the Options screen)
+right_analog_up = numpad8 add_alt       # views: look up / back / left / right
+right_analog_down = numpad2 add_alt
+right_analog_left = numpad4 add_alt
+right_analog_right = numpad6 add_alt
 
 [controls:input]
 overlay = clear

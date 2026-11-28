@@ -1,26 +1,28 @@
-; Control defaults for gamepad handhelds (used by the port via -mod handheld).
+; Control defaults for gamepad handhelds (used by the port via -mod handheld). Full map: docs/CONTROLS.md.
 ;
 ; FSO treats a joystick that SDL recognises as a gamepad in *gamepad mode*: inputs are numbered per
 ; SDL_GamepadButton / SDL_GamepadAxis, not by raw joystick index. The muOS handheld gamepad is one:
 ;   buttons: 0 A, 1 B, 2 X, 3 Y, 4 Select(back), 6 Start, 7 L3, 8 R3, 9 L1, 10 R1,
 ;            26 L2, 27 R2 (triggers are appended after the 26 regular buttons)
-;   axes:    0/1 left stick, 2/3 right stick
-; FSO's own defaults already cover: X target next closest hostile and SELECT target the ship in the reticle.
-; Every other default joystick button binding is replaced below, so no button does two things.
-; The entries below add the rest. Weapons are on the triggers so the thumbs never leave the sticks.
+;   axes:    X_AXIS/Y_AXIS = left stick, Z_AXIS/RX_AXIS = right stick (x/y)
+;   D-pad:   a hat; see the note at the targeting bindings for the numbers
+;
+; Layout ("right stick aims", like FSO's joystick defaults and most space shooters):
+;   right stick: pitch / yaw          left stick: throttle (rate) / roll
+;   R2 fire primary, R1 fire secondary, L1 afterburner, L3 countermeasure, R3 full throttle
+;   D-pad (usable with the left thumb while aiming): targeting
+;   A match speed, B equalize shields, X / Y cycle primary / secondary weapons
+;   L2 is held as a modifier for rare actions; that layer is done by gptokeyb2 (fso.gptk) with keys.
+; A and B also arrive as mouse clicks from gptokeyb2 (menu cursor), which FSO adds to joystick buttons 0 and 1
+; in Joy-0 mode, so only actions that are harmless when triggered twice are put on them.
 #ControlConfigOverride
 
-; Flight sticks, "Mode 2" (what most FPV radios and drone gamepads use):
-;   left stick:  up/down = throttle,  left/right = yaw
-;   right stick: up/down = pitch,     left/right = roll (bank)
-; Throttle is rate based (hold up = faster, release = keep) because the sticks spring back to centre.
-; Yaw is FSO's default (left stick X); the other three are rebound here.
-
-$Bind: JOY_REL_THROTTLE_AXIS
+; --- sticks ------------------------------------------------------------------------------------------------------
+$Bind: JOY_HEADING_AXIS
   $Primary:
     $Controller: CID_JOY0
-    $Flags: RELATIVE, INVERTED, AXIS
-    $Input: Y_AXIS
+    $Flags: RELATIVE, AXIS
+    $Input: Z_AXIS
 
 $Bind: JOY_PITCH_AXIS
   $Primary:
@@ -32,79 +34,16 @@ $Bind: JOY_BANK_AXIS
   $Primary:
     $Controller: CID_JOY0
     $Flags: RELATIVE, AXIS
-    $Input: Z_AXIS
+    $Input: X_AXIS
 
-$Bind: TARGET_NEXT
-  $Secondary:
+; Rate based (hold up = faster, release = keep) because the sticks spring back to centre.
+$Bind: JOY_REL_THROTTLE_AXIS
+  $Primary:
     $Controller: CID_JOY0
-    $Flags: BUTTON
-    $Input: 3
+    $Flags: RELATIVE, INVERTED, AXIS
+    $Input: Y_AXIS
 
-$Bind: MATCH_TARGET_SPEED
-  $Secondary:
-    $Controller: CID_JOY0
-    $Flags: BUTTON
-    $Input: 9
-
-$Bind: MAX_THROTTLE
-  $Secondary:
-    $Controller: CID_JOY0
-    $Flags: BUTTON
-    $Input: 7
-
-$Bind: ZERO_THROTTLE
-  $Secondary:
-    $Controller: CID_JOY0
-    $Flags: BUTTON
-    $Input: 8
-
-$Bind: AFTERBURNER
-  $Secondary:
-    $Controller: CID_JOY0
-    $Flags: BUTTON
-    $Input: 10
-
-; FSO's default puts this on button 6, which is Start here
-$Bind: TARGET_CLOSEST_SHIP_ATTACKING_SELF
-  $Secondary:
-    $Controller: CID_JOY0
-    $Flags: BUTTON
-    $Input: 0
-
-; FSO's default puts this on button 7, which is L3 here (we use it for full throttle)
-$Bind: SHIELD_EQUALIZE
-  $Secondary:
-    $Controller: CID_JOY0
-    $Flags: BUTTON
-    $Input: 127
-
-; The D-pad. FSO's own defaults for these four are rotated: they use the HatPosition enum order
-; (up, right, down, left) but the input code decodes hats as button offsets 128+0..3 = (down, up, left, right).
-; So give the offsets that decode to the intended direction.
-$Bind: PADLOCK_UP
-  $Secondary:
-    $Controller: CID_JOY0
-    $Flags: HAT
-    $Input: 129
-
-$Bind: PADLOCK_DOWN
-  $Secondary:
-    $Controller: CID_JOY0
-    $Flags: HAT
-    $Input: 128
-
-$Bind: PADLOCK_LEFT
-  $Secondary:
-    $Controller: CID_JOY0
-    $Flags: HAT
-    $Input: 130
-
-$Bind: PADLOCK_RIGHT
-  $Secondary:
-    $Controller: CID_JOY0
-    $Flags: HAT
-    $Input: 131
-
+; --- shoulders, triggers and stick clicks -------------------------------------------------------------------------
 $Bind: FIRE_PRIMARY
   $Secondary:
     $Controller: CID_JOY0
@@ -115,12 +54,112 @@ $Bind: FIRE_SECONDARY
   $Secondary:
     $Controller: CID_JOY0
     $Flags: BUTTON
-    $Input: 26
+    $Input: 10
+
+$Bind: AFTERBURNER
+  $Secondary:
+    $Controller: CID_JOY0
+    $Flags: BUTTON
+    $Input: 9
 
 $Bind: LAUNCH_COUNTERMEASURE
   $Secondary:
     $Controller: CID_JOY0
     $Flags: BUTTON
+    $Input: 7
+
+$Bind: MAX_THROTTLE
+  $Secondary:
+    $Controller: CID_JOY0
+    $Flags: BUTTON
+    $Input: 8
+
+; --- face buttons --------------------------------------------------------------------------------------------------
+$Bind: MATCH_TARGET_SPEED
+  $Secondary:
+    $Controller: CID_JOY0
+    $Flags: BUTTON
+    $Input: 0
+
+$Bind: SHIELD_EQUALIZE
+  $Secondary:
+    $Controller: CID_JOY0
+    $Flags: BUTTON
     $Input: 1
+
+$Bind: CYCLE_NEXT_PRIMARY
+  $Secondary:
+    $Controller: CID_JOY0
+    $Flags: BUTTON
+    $Input: 2
+
+$Bind: CYCLE_SECONDARY
+  $Secondary:
+    $Controller: CID_JOY0
+    $Flags: BUTTON
+    $Input: 3
+
+; --- D-pad: targeting --------------------------------------------------------------------------------------------
+; FSO's own hat defaults are rotated: they use the HatPosition enum order (up, right, down, left), but the input
+; code decodes hats as button offsets 128+0..3 = (down, up, left, right). These numbers decode to the intended
+; direction: 129 up, 128 down, 130 left, 131 right.
+$Bind: TARGET_NEXT_CLOSEST_HOSTILE
+  $Secondary:
+    $Controller: CID_JOY0
+    $Flags: HAT
+    $Input: 129
+
+$Bind: TARGET_CLOSEST_SHIP_ATTACKING_SELF
+  $Secondary:
+    $Controller: CID_JOY0
+    $Flags: HAT
+    $Input: 128
+
+$Bind: TARGET_SHIP_IN_RETICLE
+  $Secondary:
+    $Controller: CID_JOY0
+    $Flags: HAT
+    $Input: 130
+
+$Bind: TARGET_NEXT
+  $Secondary:
+    $Controller: CID_JOY0
+    $Flags: HAT
+    $Input: 131
+
+; --- views ---------------------------------------------------------------------------------------------------------
+; FSO puts these on the hat by default, which is targeting here; they get keys instead (no default keys exist),
+; which the L2 layer sends from the right stick.
+$Bind: PADLOCK_UP
+  $Primary:
+    $Controller: CID_KEYBOARD
+    $Flags: NONE
+    $Input: ALT-KEY_PAD8
+  $Secondary:
+    $Controller: CID_NONE
+
+$Bind: PADLOCK_DOWN
+  $Primary:
+    $Controller: CID_KEYBOARD
+    $Flags: NONE
+    $Input: ALT-KEY_PAD2
+  $Secondary:
+    $Controller: CID_NONE
+
+$Bind: PADLOCK_LEFT
+  $Primary:
+    $Controller: CID_KEYBOARD
+    $Flags: NONE
+    $Input: ALT-KEY_PAD4
+  $Secondary:
+    $Controller: CID_NONE
+
+$Bind: PADLOCK_RIGHT
+  $Primary:
+    $Controller: CID_KEYBOARD
+    $Flags: NONE
+    $Input: ALT-KEY_PAD6
+  $Secondary:
+    $Controller: CID_NONE
 
 #End
